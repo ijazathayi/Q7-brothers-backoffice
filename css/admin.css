@@ -642,10 +642,30 @@ table.data-table {
     left: -280px;
     z-index: 200;
     width: 265px;
+    box-shadow: 20px 0 60px rgba(0, 0, 0, 0.75);
     transition: left 0.25s;
   }
   .sidebar.open { left: 0; }
   .menu-toggle { display: grid; place-items: center; }
   .arch-chip { display: none; }
   .form-grid-2, .form-grid-3 { grid-template-columns: 1fr; }
+  .topbar { height: auto; min-height: 64px; padding: 12px 14px; gap: 10px; }
+  .topbar-left h2 { font-size: 19px; }
+  .topbar-left p { font-size: 11px; }
+  .content-area { padding: 16px 14px 44px; }
+  .panel-card { padding: 15px; }
+  .toolbar-row { width: 100%; }
+  .search-input { min-width: 0; width: 100%; font-size: 15px; }
+  .upload-box { flex-direction: column; align-items: flex-start; }
+  .modal { padding: 10px; }
+  .modal-dialog { padding: 20px 16px; }
+  .data-table th, .data-table td { padding: 10px 8px; font-size: 12.5px; }
+}
+
+@media (max-width: 520px) {
+  .kpi-grid { grid-template-columns: 1fr; gap: 12px; }
+  .kpi-val { font-size: 28px; }
+  .login-card { padding: 24px 18px; }
+  .toast-stack { left: 14px; right: 14px; bottom: 14px; }
+  .toast { text-align: center; }
 }
