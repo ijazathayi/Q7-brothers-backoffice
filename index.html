@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Q7 Brothers — Back Office Admin Portal</title>
+  <link rel="icon" type="image/png" href="./assets/q7-logo.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./css/admin.css" />
+</head>
+<body>
+  <!-- Officer Login Screen -->
+  <div id="loginScreen" class="login-screen">
+    <div class="login-card">
+      <div class="login-brand">
+        <img src="./assets/q7-logo.png" alt="Q7 Brothers" />
+        <div>
+          <h1>Q7 Back Office</h1>
+          <span>E-Commerce Officer Console</span>
+        </div>
+      </div>
+      <p class="login-note">
+        Isolated admin portal. All updates are written directly to the central SQLite database via the Backend API — zero direct contact with the customer storefront.
+      </p>
+      <form id="adminLoginForm" class="stack-form">
+        <div class="form-group">
+          <label for="loginEmail">Officer Email</label>
+          <input type="email" id="loginEmail" value="admin@q7brothers.com" required />
+        </div>
+        <div class="form-group">
+          <label for="loginPassword">Password</label>
+          <input type="password" id="loginPassword" placeholder="Enter password" required />
+        </div>
+        <div id="loginError" class="error-box hidden"></div>
+        <button type="submit" class="btn-gold btn-block" id="loginSubmitBtn">Sign In to Back Office</button>
+      </form>
+      <div class="login-hint">
+        Default credentials: <code>admin@q7brothers.com</code> / <code>Q7Admin@2026</code>
+      </div>
+    </div>
+  </div>
+
+  <!-- Authenticated Admin Shell -->
+  <div id="adminApp" class="admin-shell hidden">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-brand">
+        <img src="./assets/q7-logo.png" alt="Q7 Brothers" />
+        <div>
+          <strong>Q7 Brothers</strong>
+          <span>BACK OFFICE</span>
+        </div>
+      </div>
+
+      <nav class="side-nav" id="sideNav">
+        <button class="nav-item active" data-view="dashboard">
+          <span class="nav-ico">📊</span> Dashboard
+        </button>
+        <button class="nav-item" data-view="products">
+          <span class="nav-ico">👕</span> Products
+        </button>
+        <button class="nav-item" data-view="inventory">
+          <span class="nav-ico">📦</span> Inventory
+        </button>
+        <button class="nav-item" data-view="categories">
+          <span class="nav-ico">🗂️</span> Categories
+        </button>
+        <button class="nav-item" data-view="orders">
+          <span class="nav-ico">🧾</span> Orders
+          <span class="nav-badge hidden" id="pendingOrdersBadge">0</span>
+        </button>
+        <button class="nav-item" data-view="coupons">
+          <span class="nav-ico">🎟️</span> Coupons
+        </button>
+        <button class="nav-item" data-view="cms">
+          <span class="nav-ico">🎨</span> Storefront Data (CMS)
+        </button>
+        <button class="nav-item" data-view="banners">
+          <span class="nav-ico">🖼️</span> Hero Banners
+        </button>
+        <button class="nav-item" data-view="customers">
+          <span class="nav-ico">👥</span> Customers
+        </button>
+        <button class="nav-item" data-view="logs">
+          <span class="nav-ico">🛡️</span> Audit Logs
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="db-status">
+          <span class="dot-green"></span>
+          <div>
+            <strong>Database Connected</strong>
+            <span id="dbApiLabel">Backend API :4000</span>
+          </div>
+        </div>
+        <div class="officer-row">
+          <div>
+            <strong id="officerName">Q7 Officer</strong>
+            <span id="officerEmail">admin@q7brothers.com</span>
+          </div>
+          <button class="btn-outline btn-sm" id="logoutBtn">Exit</button>
+        </div>
+      </div>
+    </aside>
+
+    <div class="main-area">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="menu-toggle" id="sidebarToggle">☰</button>
+          <div>
+            <h2 id="pageTitle">Dashboard Overview</h2>
+            <p id="pageSubtitle">Real-time view of Q7 Brothers database</p>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <span class="arch-chip" title="Back office only writes to Backend API & DB">
+            🔒 DB-Only Isolation
+          </span>
+          <button class="btn-outline btn-sm" id="refreshViewBtn">↻ Refresh DB</button>
+        </div>
+      </header>
+
+      <main class="content-area" id="contentArea"></main>
+    </div>
+  </div>
+
+  <!-- Generic Admin Modal -->
+  <div id="adminModal" class="modal hidden">
+    <div class="modal-dialog" id="adminModalDialog">
+      <button class="close-btn" id="closeAdminModal">&times;</button>
+      <div id="adminModalBody"></div>
+    </div>
+  </div>
+
+  <!-- Toasts -->
+  <div id="toastStack" class="toast-stack"></div>
+
+  <script type="module" src="./js/admin.js"></script>
+</body>
+</html>

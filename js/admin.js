@@ -1,0 +1,1230 @@
+import { API_BASE_URL, mediaUrl } from './config.js';
+import { adminApi, getAdminToken, setAdminToken } from './api.js';
+
+const $ = (id) => document.getElementById(id);
+
+const state = {
+  user: null,
+  currentView: 'dashboard',
+  currency: '₹',
+  categories: [],
+  products: [],
+  orders: [],
+  coupons: [],
+  banners: [],
+  settings: {}
+};
+
+function esc(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function money(n) {
+  return `${state.currency}${Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+}
+
+function toast(msg, type = 'info') {
+  const stack = $('toastStack');
+  const el = document.createElement('div');
+  el.className = `toast ${type}`;
+  el.textContent = msg;
+  stack.appendChild(el);
+  setTimeout(() => el.remove(), 3400);
+}
+
+function openModal(html) {
+  $('adminModalBody').innerHTML = html;
+  $('adminModal').classList.remove('hidden');
+}
+
+function closeModal() {
+  $('adminModal').classList.add('hidden');
+  $('adminModalBody').innerHTML = '';
+}
+
+function statusPillClass(status) {
+  switch (status) {
+    case 'delivered': return 'green';
+    case 'shipped': return 'blue';
+    case 'packed':
+    case 'confirmed': return 'gold';
+    case 'pending': return 'amber';
+    case 'cancelled': return 'red';
+    default: return 'gray';
+  }
+}
+
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+// ==================== VIEW ROUTING ====================
+
+const VIEW_META = {
+  dashboard: ['Dashboard Overview', 'Real-time KPIs pulled from the Q7 SQLite database'],
+  products: ['Products Manager', 'Add, edit, price, and publish tees & jerseys to the database'],
+  inventory: ['Inventory Control', 'Fast inline stock updates reflected instantly on the live catalog'],
+  categories: ['Categories Manager', 'Organize storefront collections and display order'],
+  orders: ['Orders Manager', 'Process customer orders and update live tracking statuses'],
+  coupons: ['Coupons & Promotions', 'Manage discount codes validated by the backend'],
+  cms: ['Storefront Data (CMS)', 'Update announcement bar, branding, shipping, contact & copy'],
+  banners: ['Hero Banners', 'Control homepage hero slides stored in the database'],
+  customers: ['Customers & Subscribers', 'Registered shoppers and newsletter inner circle'],
+  logs: ['Audit Logs', 'History of all back-office mutations committed to SQLite']
+};
+
+async function switchView(view) {
+  state.currentView = view;
+  document.querySelectorAll('.nav-item').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.view === view);
+  });
+  const [title, sub] = VIEW_META[view] || ['Back Office', ''];
+  $('pageTitle').textContent = title;
+  $('pageSubtitle').textContent = sub;
+  $('sidebar').classList.remove('open');
+
+  const area = $('contentArea');
+  area.innerHTML = '<div class="panel-card"><p style="color:var(--muted)">Loading from backend database...</p></div>';
+
+  try {
+    switch (view) {
+      case 'dashboard': await renderDashboard(area); break;
+      case 'products': await renderProducts(area); break;
+      case 'inventory': await renderInventory(area); break;
+      case 'categories': await renderCategories(area); break;
+      case 'orders': await renderOrders(area); break;
+      case 'coupons': await renderCoupons(area); break;
+      case 'cms': await renderCms(area); break;
+      case 'banners': await renderBanners(area); break;
+      case 'customers': await renderCustomers(area); break;
+      case 'logs': await renderLogs(area); break;
+    }
+  } catch (err) {
+    area.innerHTML = `<div class="error-box">${esc(err.message)}</div>`;
+    toast(err.message, 'error');
+  }
+}
+
+// ==================== DASHBOARD ====================
+
+async function renderDashboard(area) {
+  const data = await adminApi.dashboard();
+  const k = data.kpis;
+  const settingsData = await adminApi.getSettings();
+  state.currency = settingsData.settings?.currency_symbol || '₹';
+
+  const pendingBadge = $('pendingOrdersBadge');
+  pendingBadge.textContent = k.pending_orders;
+  pendingBadge.classList.toggle('hidden', k.pending_orders <= 0);
+
+  const maxStatus = Math.max(1, ...data.statusBreakdown.map(s => s.count));
+  const maxStock = Math.max(1, ...data.categoryBreakdown.map(c => c.total_stock));
+
+  area.innerHTML = `
+    <div class="kpi-grid">
+      <div class="kpi-card highlight">
+        <span class="kpi-label">Total Revenue</span>
+        <div class="kpi-val">${money(k.total_revenue)}</div>
+        <span class="kpi-sub">${k.total_orders} non-cancelled order(s)</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Pending Orders</span>
+        <div class="kpi-val">${k.pending_orders}</div>
+        <span class="kpi-sub">Awaiting confirmation / dispatch</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Active Products</span>
+        <div class="kpi-val">${k.active_products} / ${k.total_products}</div>
+        <span class="kpi-sub">${k.low_stock_count} low stock • ${k.out_of_stock_count} sold out</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Customers & Audience</span>
+        <div class="kpi-val">${k.customers}</div>
+        <span class="kpi-sub">${k.subscribers} newsletter subscriber(s)</span>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="panel-card">
+        <div class="panel-head">
+          <h3>Orders by Status</h3>
+          <span class="pill green">${data.liveStorefrontListeners} Live DB Stream Client(s)</span>
+        </div>
+        ${data.statusBreakdown.length ? data.statusBreakdown.map(s => `
+          <div class="bar-row">
+            <div class="bar-label">
+              <strong style="text-transform:uppercase">${esc(s.status)}</strong>
+              <span>${s.count} order(s) • ${money(s.revenue)}</span>
+            </div>
+            <div class="bar-track"><div class="bar-fill" style="width:${(s.count / maxStatus) * 100}%"></div></div>
+          </div>
+        `).join('') : '<p style="color:var(--muted)">No orders recorded yet.</p>'}
+      </div>
+
+      <div class="panel-card">
+        <div class="panel-head"><h3>Inventory by Category</h3></div>
+        ${data.categoryBreakdown.map(c => `
+          <div class="bar-row">
+            <div class="bar-label">
+              <strong>${esc(c.name)}</strong>
+              <span>${c.total_stock} units (${c.product_count} SKU)</span>
+            </div>
+            <div class="bar-track"><div class="bar-fill" style="width:${(c.total_stock / maxStock) * 100}%"></div></div>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="panel-card">
+        <div class="panel-head">
+          <h3>Recent Orders</h3>
+          <button class="btn-outline btn-sm" id="dashGoOrders">View All</button>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>Order #</th><th>Customer</th><th>Total</th><th>Status</th></tr></thead>
+            <tbody>
+              ${data.recentOrders.map(o => `
+                <tr>
+                  <td><strong>${esc(o.order_number)}</strong></td>
+                  <td>${esc(o.customer_name)}</td>
+                  <td>${money(o.total)}</td>
+                  <td><span class="pill ${statusPillClass(o.status)}">${esc(o.status)}</span></td>
+                </tr>
+              `).join('') || '<tr><td colspan="4" style="color:var(--muted)">No orders yet</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="panel-card">
+        <div class="panel-head">
+          <h3>Low Stock Watchlist</h3>
+          <button class="btn-outline btn-sm" id="dashGoInv">Restock</button>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>Product</th><th>SKU</th><th>Stock</th></tr></thead>
+            <tbody>
+              ${data.lowStockProducts.map(p => `
+                <tr>
+                  <td>${esc(p.name)}</td>
+                  <td><code>${esc(p.sku)}</code></td>
+                  <td><span class="pill ${p.stock_qty === 0 ? 'red' : 'amber'}">${p.stock_qty} left</span></td>
+                </tr>
+              `).join('') || '<tr><td colspan="3" style="color:var(--muted)">All items well stocked ✓</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  `;
+
+  $('dashGoOrders')?.addEventListener('click', () => switchView('orders'));
+  $('dashGoInv')?.addEventListener('click', () => switchView('inventory'));
+}
+
+// ==================== PRODUCTS MANAGER ====================
+
+async function renderProducts(area) {
+  const [prodRes, catRes] = await Promise.all([adminApi.getProducts(), adminApi.getCategories()]);
+  state.products = prodRes.products || [];
+  state.categories = catRes.categories || [];
+
+  area.innerHTML = `
+    <div class="panel-card">
+      <div class="panel-head">
+        <h3>Catalog (${state.products.length} Products)</h3>
+        <div class="toolbar-row">
+          <input type="search" id="prodSearch" class="search-input" placeholder="Search name or SKU..." />
+          <button class="btn-gold" id="addProductBtn">+ Add New Product</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Item</th><th>SKU</th><th>Category</th><th>Price</th><th>Stock</th><th>Status</th><th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="productsTbody"></tbody>
+        </table>
+      </div>
+    </div>
+  `;
+
+  const paint = (filter = '') => {
+    const q = filter.toLowerCase();
+    const list = state.products.filter(p =>
+      !q || p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q) || (p.category_name || '').toLowerCase().includes(q)
+    );
+    $('productsTbody').innerHTML = list.map(p => `
+      <tr>
+        <td>
+          <div style="display:flex;align-items:center;gap:12px">
+            <img src="${esc(mediaUrl(p.image_url))}" class="thumb" alt="${esc(p.name)}" />
+            <div>
+              <strong>${esc(p.name)}</strong>
+              <div style="font-size:11.5px;color:var(--muted)">
+                ${p.badge ? `<span class="pill gold" style="margin-right:4px">${esc(p.badge)}</span>` : ''}
+                ${p.featured ? '★ Featured' : ''}
+              </div>
+            </div>
+          </div>
+        </td>
+        <td><code>${esc(p.sku)}</code></td>
+        <td>${esc(p.category_name)}</td>
+        <td>
+          <strong>${money(p.price)}</strong>
+          ${p.compare_price ? `<div style="font-size:11px;color:var(--muted);text-decoration:line-through">${money(p.compare_price)}</div>` : ''}
+        </td>
+        <td>
+          <span class="pill ${p.stock_qty === 0 ? 'red' : p.stock_qty <= p.low_stock_threshold ? 'amber' : 'green'}">
+            ${p.stock_qty} units
+          </span>
+        </td>
+        <td><span class="pill ${p.active ? 'green' : 'gray'}">${p.active ? 'Active' : 'Hidden'}</span></td>
+        <td>
+          <div style="display:flex;gap:6px">
+            <button class="btn-outline btn-sm" data-edit-prod="${p.id}">Edit</button>
+            <button class="btn-danger" data-del-prod="${p.id}">Delete</button>
+          </div>
+        </td>
+      </tr>
+    `).join('') || '<tr><td colspan="7" style="color:var(--muted);text-align:center">No products found.</td></tr>';
+
+    $('productsTbody').querySelectorAll('[data-edit-prod]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const prod = state.products.find(x => x.id === Number(btn.dataset.editProd));
+        if (prod) openProductModal(prod);
+      });
+    });
+    $('productsTbody').querySelectorAll('[data-del-prod]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const prod = state.products.find(x => x.id === Number(btn.dataset.delProd));
+        if (!prod || !confirm(`Delete "${prod.name}" from the database permanently?`)) return;
+        try {
+          await adminApi.deleteProduct(prod.id);
+          toast(`Deleted "${prod.name}" from DB`, 'success');
+          renderProducts(area);
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      });
+    });
+  };
+
+  paint();
+  $('prodSearch').addEventListener('input', (e) => paint(e.target.value));
+  $('addProductBtn').addEventListener('click', () => openProductModal(null));
+}
+
+function openProductModal(prod) {
+  const isEdit = Boolean(prod);
+  const sizesStr = (prod?.sizes || ['S', 'M', 'L', 'XL', 'XXL']).join(', ');
+  const colorsStr = (prod?.colors || [{ name: 'Obsidian Black', hex: '#111111' }])
+    .map(c => `${c.name}:${c.hex}`).join(', ');
+  const imgUrl = prod?.image_url || '/uploads/q7-brothers.png';
+
+  openModal(`
+    <h3>${isEdit ? 'Edit Product' : 'Add New Product'}</h3>
+    <form id="productForm" class="stack-form">
+      <div class="form-grid-2">
+        <div class="form-group">
+          <label>Product Name *</label>
+          <input type="text" id="pfName" value="${esc(prod?.name || '')}" required />
+        </div>
+        <div class="form-group">
+          <label>SKU *</label>
+          <input type="text" id="pfSku" value="${esc(prod?.sku || '')}" placeholder="Q7-TS-101" required />
+        </div>
+      </div>
+
+      <div class="form-grid-3">
+        <div class="form-group">
+          <label>Category</label>
+          <select id="pfCategory">
+            ${state.categories.map(c => `<option value="${c.id}" ${prod?.category_id === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Selling Price (${state.currency}) *</label>
+          <input type="number" id="pfPrice" step="0.01" min="0" value="${prod?.price ?? 899}" required />
+        </div>
+        <div class="form-group">
+          <label>Compare / MRP (${state.currency})</label>
+          <input type="number" id="pfCompare" step="0.01" min="0" value="${prod?.compare_price ?? ''}" placeholder="Optional" />
+        </div>
+      </div>
+
+      <div class="form-grid-3">
+        <div class="form-group">
+          <label>Stock Quantity *</label>
+          <input type="number" id="pfStock" min="0" value="${prod?.stock_qty ?? 25}" required />
+        </div>
+        <div class="form-group">
+          <label>Low Stock Alert At</label>
+          <input type="number" id="pfLowStock" min="0" value="${prod?.low_stock_threshold ?? 10}" />
+        </div>
+        <div class="form-group">
+          <label>Badge</label>
+          <select id="pfBadge">
+            <option value="" ${!prod?.badge ? 'selected' : ''}>None</option>
+            <option value="NEW" ${prod?.badge === 'NEW' ? 'selected' : ''}>NEW</option>
+            <option value="BESTSELLER" ${prod?.badge === 'BESTSELLER' ? 'selected' : ''}>BESTSELLER</option>
+            <option value="LIMITED" ${prod?.badge === 'LIMITED' ? 'selected' : ''}>LIMITED</option>
+            <option value="SALE" ${prod?.badge === 'SALE' ? 'selected' : ''}>SALE</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="form-grid-2">
+        <div class="form-group">
+          <label>Material</label>
+          <input type="text" id="pfMaterial" value="${esc(prod?.material || '100% Combed Bio-Washed Cotton (240 GSM)')}" />
+        </div>
+        <div class="form-group">
+          <label>Fit</label>
+          <input type="text" id="pfFit" value="${esc(prod?.fit || 'Regular Fit')}" />
+        </div>
+      </div>
+
+      <div class="form-grid-2">
+        <div class="form-group">
+          <label>Sizes (comma-separated)</label>
+          <input type="text" id="pfSizes" value="${esc(sizesStr)}" placeholder="S, M, L, XL, XXL" />
+        </div>
+        <div class="form-group">
+          <label>Colors (Name:#hex, comma-separated)</label>
+          <input type="text" id="pfColors" value="${esc(colorsStr)}" placeholder="Obsidian Black:#111111" />
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label>Description</label>
+        <textarea id="pfDesc" rows="3">${esc(prod?.description || '')}</textarea>
+      </div>
+
+      <div class="form-group">
+        <label>Product Image (Upload to Backend DB Storage or paste URL)</label>
+        <div class="upload-box">
+          <img id="pfPreview" src="${esc(mediaUrl(imgUrl))}" class="upload-preview" alt="Preview" />
+          <div style="flex:1;display:flex;flex-direction:column;gap:8px">
+            <input type="text" id="pfImageUrl" value="${esc(imgUrl)}" placeholder="/uploads/... or https://..." />
+            <input type="file" id="pfFileInput" accept="image/png,image/jpeg,image/webp,image/gif" />
+          </div>
+        </div>
+      </div>
+
+      <div style="display:flex;gap:24px">
+        <label class="checkbox-row"><input type="checkbox" id="pfActive" ${prod?.active !== false ? 'checked' : ''} /> Active (Visible on Storefront)</label>
+        <label class="checkbox-row"><input type="checkbox" id="pfFeatured" ${prod?.featured ? 'checked' : ''} /> Featured Drop</label>
+      </div>
+
+      <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:8px">
+        <button type="button" class="btn-outline" id="pfCancel">Cancel</button>
+        <button type="submit" class="btn-gold">${isEdit ? 'Save Changes to DB' : 'Create Product in DB'}</button>
+      </div>
+    </form>
+  `);
+
+  $('pfCancel').addEventListener('click', closeModal);
+  $('pfImageUrl').addEventListener('input', () => {
+    $('pfPreview').src = mediaUrl($('pfImageUrl').value.trim());
+  });
+
+  $('pfFileInput').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const dataUrl = await readFileAsDataUrl(file);
+      const res = await adminApi.uploadImage(dataUrl);
+      $('pfImageUrl').value = res.url;
+      $('pfPreview').src = mediaUrl(res.url);
+      toast('Image uploaded to backend storage!', 'success');
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  });
+
+  $('productForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const sizes = $('pfSizes').value.split(',').map(s => s.trim().toUpperCase()).filter(Boolean);
+    const colors = $('pfColors').value.split(',').map(pair => {
+      const [name, hex] = pair.split(':').map(x => x.trim());
+      return { name: name || 'Black', hex: hex || '#111111' };
+    }).filter(c => c.name);
+
+    const payload = {
+      name: $('pfName').value.trim(),
+      sku: $('pfSku').value.trim().toUpperCase(),
+      category_id: Number($('pfCategory').value) || null,
+      price: Number($('pfPrice').value),
+      compare_price: $('pfCompare').value === '' ? null : Number($('pfCompare').value),
+      stock_qty: Number($('pfStock').value),
+      low_stock_threshold: Number($('pfLowStock').value),
+      badge: $('pfBadge').value,
+      material: $('pfMaterial').value.trim(),
+      fit: $('pfFit').value.trim(),
+      sizes,
+      colors,
+      description: $('pfDesc').value.trim(),
+      image_url: $('pfImageUrl').value.trim(),
+      active: $('pfActive').checked,
+      featured: $('pfFeatured').checked
+    };
+
+    try {
+      if (isEdit) {
+        await adminApi.updateProduct(prod.id, payload);
+        toast(`Updated "${payload.name}" in database`, 'success');
+      } else {
+        await adminApi.createProduct(payload);
+        toast(`Created "${payload.name}" in database`, 'success');
+      }
+      closeModal();
+      renderProducts($('contentArea'));
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  });
+}
+
+// ==================== INVENTORY CONTROL ====================
+
+async function renderInventory(area) {
+  const { products } = await adminApi.getProducts();
+  state.products = products || [];
+
+  area.innerHTML = `
+    <div class="panel-card">
+      <div class="panel-head">
+        <h3>Real-Time Stock Adjustments</h3>
+        <span class="pill gold">Writes directly to SQLite DB</span>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th>Product</th><th>SKU</th><th>Price</th><th>Status</th><th>Stock Qty</th><th>Quick Save</th></tr></thead>
+          <tbody>
+            ${state.products.map(p => `
+              <tr>
+                <td>
+                  <div style="display:flex;align-items:center;gap:10px">
+                    <img src="${esc(mediaUrl(p.image_url))}" class="thumb" />
+                    <strong>${esc(p.name)}</strong>
+                  </div>
+                </td>
+                <td><code>${esc(p.sku)}</code></td>
+                <td>${money(p.price)}</td>
+                <td><span class="pill ${p.stock_qty === 0 ? 'red' : p.stock_qty <= p.low_stock_threshold ? 'amber' : 'green'}">${p.stock_qty === 0 ? 'Sold Out' : p.stock_qty <= p.low_stock_threshold ? 'Low Stock' : 'In Stock'}</span></td>
+                <td><input type="number" class="inline-input" min="0" value="${p.stock_qty}" id="invQty_${p.id}" /></td>
+                <td><button class="btn-gold btn-sm" data-save-inv="${p.id}">Update DB</button></td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+
+  area.querySelectorAll('[data-save-inv]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const id = Number(btn.dataset.saveInv);
+      const qty = Math.max(0, Number($(`invQty_${id}`).value));
+      try {
+        await adminApi.updateProduct(id, { stock_qty: qty });
+        toast('Inventory updated in database', 'success');
+        renderInventory(area);
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    });
+  });
+}
+
+// ==================== CATEGORIES MANAGER ====================
+
+async function renderCategories(area) {
+  const { categories } = await adminApi.getCategories();
+  state.categories = categories || [];
+
+  area.innerHTML = `
+    <div class="panel-card">
+      <div class="panel-head">
+        <h3>Categories (${state.categories.length})</h3>
+        <button class="btn-gold" id="addCatBtn">+ Add Category</button>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th>Category</th><th>Slug</th><th>Products</th><th>Order</th><th>Status</th><th>Actions</th></tr></thead>
+          <tbody>
+            ${state.categories.map(c => `
+              <tr>
+                <td>
+                  <div style="display:flex;align-items:center;gap:10px">
+                    <img src="${esc(mediaUrl(c.image_url))}" class="thumb" />
+                    <div><strong>${esc(c.name)}</strong><div style="font-size:11.5px;color:var(--muted)">${esc(c.description)}</div></div>
+                  </div>
+                </td>
+                <td><code>${esc(c.slug)}</code></td>
+                <td>${c.product_count}</td>
+                <td>${c.sort_order}</td>
+                <td><span class="pill ${c.active ? 'green' : 'gray'}">${c.active ? 'Active' : 'Hidden'}</span></td>
+                <td>
+                  <div style="display:flex;gap:6px">
+                    <button class="btn-outline btn-sm" data-edit-cat="${c.id}">Edit</button>
+                    <button class="btn-danger" data-del-cat="${c.id}">Delete</button>
+                  </div>
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+
+  $('addCatBtn').addEventListener('click', () => openCategoryModal(null));
+  area.querySelectorAll('[data-edit-cat]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const cat = state.categories.find(x => x.id === Number(btn.dataset.editCat));
+      if (cat) openCategoryModal(cat);
+    });
+  });
+  area.querySelectorAll('[data-del-cat]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const id = Number(btn.dataset.delCat);
+      if (!confirm('Delete this category? Products in it will remain uncategorized.')) return;
+      try {
+        await adminApi.deleteCategory(id);
+        toast('Category deleted from DB', 'success');
+        renderCategories(area);
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    });
+  });
+}
+
+function openCategoryModal(cat) {
+  const isEdit = Boolean(cat);
+  openModal(`
+    <h3>${isEdit ? 'Edit Category' : 'Add Category'}</h3>
+    <form id="catForm" class="stack-form">
+      <div class="form-grid-2">
+        <div class="form-group"><label>Name *</label><input id="cfName" value="${esc(cat?.name || '')}" required /></div>
+        <div class="form-group"><label>Sort Order</label><input type="number" id="cfSort" value="${cat?.sort_order ?? 1}" /></div>
+      </div>
+      <div class="form-group"><label>Description</label><textarea id="cfDesc" rows="2">${esc(cat?.description || '')}</textarea></div>
+      <div class="form-group"><label>Image URL</label><input id="cfImg" value="${esc(cat?.image_url || '/uploads/q7-brothers.png')}" /></div>
+      <label class="checkbox-row"><input type="checkbox" id="cfActive" ${cat?.active !== 0 ? 'checked' : ''} /> Visible on Storefront</label>
+      <div style="display:flex;justify-content:flex-end;gap:10px">
+        <button type="button" class="btn-outline" id="cfCancel">Cancel</button>
+        <button type="submit" class="btn-gold">Save to DB</button>
+      </div>
+    </form>
+  `);
+  $('cfCancel').addEventListener('click', closeModal);
+  $('catForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const payload = {
+      name: $('cfName').value.trim(),
+      description: $('cfDesc').value.trim(),
+      image_url: $('cfImg').value.trim(),
+      sort_order: Number($('cfSort').value),
+      active: $('cfActive').checked
+    };
+    try {
+      if (isEdit) await adminApi.updateCategory(cat.id, payload);
+      else await adminApi.createCategory(payload);
+      toast('Category saved to database', 'success');
+      closeModal();
+      renderCategories($('contentArea'));
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  });
+}
+
+// ==================== ORDERS MANAGER ====================
+
+async function renderOrders(area) {
+  const { orders } = await adminApi.getOrders();
+  state.orders = orders || [];
+
+  const statuses = ['pending', 'confirmed', 'packed', 'shipped', 'delivered', 'cancelled'];
+
+  area.innerHTML = `
+    <div class="panel-card">
+      <div class="panel-head">
+        <h3>Customer Orders (${state.orders.length})</h3>
+        <div class="toolbar-row">
+          <select id="orderStatusFilter" class="search-input" style="min-width:160px">
+            <option value="all">All Statuses</option>
+            ${statuses.map(s => `<option value="${s}">${s.toUpperCase()}</option>`).join('')}
+          </select>
+          <input type="search" id="orderSearch" class="search-input" placeholder="Search order #, customer..." />
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th>Order #</th><th>Customer</th><th>Items</th><th>Total</th><th>Payment</th><th>Status</th><th>Action</th></tr></thead>
+          <tbody id="ordersTbody"></tbody>
+        </table>
+      </div>
+    </div>
+  `;
+
+  const paint = () => {
+    const sf = $('orderStatusFilter').value;
+    const q = $('orderSearch').value.trim().toLowerCase();
+    const list = state.orders.filter(o => {
+      if (sf !== 'all' && o.status !== sf) return false;
+      if (q && !o.order_number.toLowerCase().includes(q) && !o.customer_name.toLowerCase().includes(q) && !o.email.toLowerCase().includes(q)) return false;
+      return true;
+    });
+
+    $('ordersTbody').innerHTML = list.map(o => `
+      <tr>
+        <td><strong>${esc(o.order_number)}</strong><div style="font-size:11px;color:var(--muted)">${esc(o.created_at.slice(0, 16))}</div></td>
+        <td><strong>${esc(o.customer_name)}</strong><div style="font-size:11.5px;color:var(--muted)">${esc(o.email)} • ${esc(o.phone)}</div></td>
+        <td>${o.items.length} item(s)</td>
+        <td><strong>${money(o.total)}</strong></td>
+        <td>${esc(o.payment_method)}</td>
+        <td>
+          <select class="inline-input" style="width:128px" data-order-status="${o.id}">
+            ${statuses.map(s => `<option value="${s}" ${o.status === s ? 'selected' : ''}>${s.toUpperCase()}</option>`).join('')}
+          </select>
+        </td>
+        <td><button class="btn-outline btn-sm" data-view-order="${o.id}">Details</button></td>
+      </tr>
+    `).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--muted)">No matching orders.</td></tr>';
+
+    $('ordersTbody').querySelectorAll('[data-order-status]').forEach(sel => {
+      sel.addEventListener('change', async () => {
+        try {
+          await adminApi.updateOrderStatus(Number(sel.dataset.orderStatus), sel.value);
+          toast(`Order status updated to ${sel.value.toUpperCase()}`, 'success');
+          renderOrders(area);
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      });
+    });
+
+    $('ordersTbody').querySelectorAll('[data-view-order]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const o = state.orders.find(x => x.id === Number(btn.dataset.viewOrder));
+        if (!o) return;
+        openModal(`
+          <h3>Order ${esc(o.order_number)}</h3>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:16px;font-size:13px">
+            <div class="panel-card" style="padding:12px">
+              <strong style="color:var(--gold-bright)">Customer</strong>
+              <div>${esc(o.customer_name)}</div>
+              <div style="color:var(--muted)">${esc(o.email)}</div>
+              <div style="color:var(--muted)">${esc(o.phone)}</div>
+            </div>
+            <div class="panel-card" style="padding:12px">
+              <strong style="color:var(--gold-bright)">Shipping Address</strong>
+              <div>${esc(o.address)}</div>
+              <div>${esc(o.city)}, ${esc(o.state)} ${esc(o.postal_code)}</div>
+            </div>
+          </div>
+          <div class="table-wrap" style="margin-bottom:14px">
+            <table class="data-table">
+              <thead><tr><th>Item</th><th>Size</th><th>Color</th><th>Qty</th><th>Total</th></tr></thead>
+              <tbody>
+                ${o.items.map(i => `
+                  <tr>
+                    <td>${esc(i.product_name)}</td>
+                    <td>${esc(i.size)}</td>
+                    <td>${esc(i.color)}</td>
+                    <td>${i.qty}</td>
+                    <td>${money(i.line_total)}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+          <div style="text-align:right;font-size:13.5px">
+            <div>Subtotal: ${money(o.subtotal)}</div>
+            ${o.discount > 0 ? `<div>Discount (${esc(o.coupon_code)}): -${money(o.discount)}</div>` : ''}
+            <div>Shipping: ${o.shipping === 0 ? 'FREE' : money(o.shipping)}</div>
+            <div style="font-size:18px;font-weight:800;color:var(--gold-bright);margin-top:6px">Grand Total: ${money(o.total)}</div>
+          </div>
+        `);
+      });
+    });
+  };
+
+  paint();
+  $('orderStatusFilter').addEventListener('change', paint);
+  $('orderSearch').addEventListener('input', paint);
+}
+
+// ==================== COUPONS ====================
+
+async function renderCoupons(area) {
+  const { coupons } = await adminApi.getCoupons();
+  state.coupons = coupons || [];
+
+  area.innerHTML = `
+    <div class="panel-card">
+      <div class="panel-head">
+        <h3>Promo Codes (${state.coupons.length})</h3>
+        <button class="btn-gold" id="addCouponBtn">+ Create Coupon</button>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th>Code</th><th>Discount</th><th>Min Order</th><th>Used</th><th>Expires</th><th>Status</th><th>Actions</th></tr></thead>
+          <tbody>
+            ${state.coupons.map(c => `
+              <tr>
+                <td><strong style="color:var(--gold-bright)">${esc(c.code)}</strong></td>
+                <td>${c.type === 'percent' ? `${c.value}%` : money(c.value)}</td>
+                <td>${money(c.min_order)}</td>
+                <td>${c.used_count}${c.max_uses ? ` / ${c.max_uses}` : ''}</td>
+                <td>${esc(c.expires_at || 'Never')}</td>
+                <td><span class="pill ${c.active ? 'green' : 'gray'}">${c.active ? 'Active' : 'Paused'}</span></td>
+                <td>
+                  <div style="display:flex;gap:6px">
+                    <button class="btn-outline btn-sm" data-toggle-coupon="${c.id}" data-active="${c.active}">${c.active ? 'Pause' : 'Enable'}</button>
+                    <button class="btn-danger" data-del-coupon="${c.id}">Delete</button>
+                  </div>
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+
+  $('addCouponBtn').addEventListener('click', () => {
+    openModal(`
+      <h3>Create Promo Coupon</h3>
+      <form id="couponForm" class="stack-form">
+        <div class="form-grid-2">
+          <div class="form-group"><label>Code *</label><input id="cpCode" placeholder="Q7DROP20" required /></div>
+          <div class="form-group"><label>Type</label><select id="cpType"><option value="percent">Percent (%)</option><option value="fixed">Fixed Amount</option></select></div>
+        </div>
+        <div class="form-grid-3">
+          <div class="form-group"><label>Value *</label><input type="number" id="cpVal" min="1" required /></div>
+          <div class="form-group"><label>Min Order</label><input type="number" id="cpMin" min="0" value="0" /></div>
+          <div class="form-group"><label>Expiry Date</label><input type="date" id="cpExp" /></div>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:10px">
+          <button type="button" class="btn-outline" id="cpCancel">Cancel</button>
+          <button type="submit" class="btn-gold">Save Coupon to DB</button>
+        </div>
+      </form>
+    `);
+    $('cpCancel').addEventListener('click', closeModal);
+    $('couponForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        await adminApi.createCoupon({
+          code: $('cpCode').value.trim().toUpperCase(),
+          type: $('cpType').value,
+          value: Number($('cpVal').value),
+          min_order: Number($('cpMin').value),
+          expires_at: $('cpExp').value || null
+        });
+        toast('Coupon saved to database', 'success');
+        closeModal();
+        renderCoupons(area);
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    });
+  });
+
+  area.querySelectorAll('[data-toggle-coupon]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      try {
+        await adminApi.updateCoupon(Number(btn.dataset.toggleCoupon), { active: btn.dataset.active !== '1' });
+        toast('Coupon updated in DB', 'success');
+        renderCoupons(area);
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    });
+  });
+
+  area.querySelectorAll('[data-del-coupon]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      if (!confirm('Delete this coupon?')) return;
+      try {
+        await adminApi.deleteCoupon(Number(btn.dataset.delCoupon));
+        toast('Coupon deleted', 'success');
+        renderCoupons(area);
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    });
+  });
+}
+
+// ==================== STOREFRONT CMS SETTINGS ====================
+
+async function renderCms(area) {
+  const { settings } = await adminApi.getSettings();
+  state.settings = settings || {};
+  const s = state.settings;
+
+  area.innerHTML = `
+    <div class="panel-card">
+      <div class="panel-head">
+        <h3>Storefront Content & Business Settings</h3>
+        <span class="pill gold">Updates reflect from DB automatically</span>
+      </div>
+      <form id="cmsForm" class="stack-form">
+        <div class="form-grid-3">
+          <div class="form-group"><label>Brand Name</label><input id="sBrand" value="${esc(s.brand_name || 'Q7 Brothers')}" /></div>
+          <div class="form-group"><label>Tagline</label><input id="sTagline" value="${esc(s.tagline || '')}" /></div>
+          <div class="form-group"><label>Sub-Tagline</label><input id="sSubTag" value="${esc(s.sub_tagline || '')}" /></div>
+        </div>
+
+        <div class="form-group">
+          <label>Top Announcement Bar Text</label>
+          <input id="sAnnText" value="${esc(s.announcement_text || '')}" />
+        </div>
+        <div style="display:flex;gap:24px;flex-wrap:wrap">
+          <label class="checkbox-row"><input type="checkbox" id="sAnnOn" ${s.announcement_enabled !== false ? 'checked' : ''} /> Show Announcement Bar</label>
+          <label class="checkbox-row"><input type="checkbox" id="sMaint" ${s.maintenance_mode === true ? 'checked' : ''} /> Maintenance Mode (Hides storefront catalog)</label>
+        </div>
+
+        <div class="form-grid-3">
+          <div class="form-group"><label>Currency Symbol</label><input id="sCurr" value="${esc(s.currency_symbol || '₹')}" /></div>
+          <div class="form-group"><label>Free Shipping Threshold</label><input type="number" id="sFreeShip" value="${s.free_shipping_threshold ?? 1499}" /></div>
+          <div class="form-group"><label>Flat Shipping Fee</label><input type="number" id="sShipFee" value="${s.shipping_fee ?? 99}" /></div>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="form-group"><label>Contact Email</label><input id="sEmail" value="${esc(s.contact_email || '')}" /></div>
+          <div class="form-group"><label>Contact Phone</label><input id="sPhone" value="${esc(s.contact_phone || '')}" /></div>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="form-group"><label>Studio Address</label><input id="sAddr" value="${esc(s.contact_address || '')}" /></div>
+          <div class="form-group"><label>Instagram Handle</label><input id="sInsta" value="${esc(s.instagram_handle || '@q7_brothers')}" /></div>
+        </div>
+
+        <div class="form-group"><label>About Section Heading</label><input id="sAboutHead" value="${esc(s.about_heading || '')}" /></div>
+        <div class="form-group"><label>About Section Copy</label><textarea id="sAboutText" rows="3">${esc(s.about_text || '')}</textarea></div>
+        <div class="form-group"><label>Footer Copyright Text</label><input id="sFooter" value="${esc(s.footer_text || '')}" /></div>
+
+        <div style="display:flex;justify-content:flex-end">
+          <button type="submit" class="btn-gold">Save Storefront Data to Database</button>
+        </div>
+      </form>
+    </div>
+  `;
+
+  $('cmsForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const payload = {
+      brand_name: $('sBrand').value.trim(),
+      tagline: $('sTagline').value.trim(),
+      sub_tagline: $('sSubTag').value.trim(),
+      announcement_text: $('sAnnText').value.trim(),
+      announcement_enabled: $('sAnnOn').checked,
+      maintenance_mode: $('sMaint').checked,
+      currency_symbol: $('sCurr').value.trim() || '₹',
+      free_shipping_threshold: Number($('sFreeShip').value),
+      shipping_fee: Number($('sShipFee').value),
+      contact_email: $('sEmail').value.trim(),
+      contact_phone: $('sPhone').value.trim(),
+      contact_address: $('sAddr').value.trim(),
+      instagram_handle: $('sInsta').value.trim(),
+      about_heading: $('sAboutHead').value.trim(),
+      about_text: $('sAboutText').value.trim(),
+      footer_text: $('sFooter').value.trim()
+    };
+    try {
+      await adminApi.saveSettings(payload);
+      state.currency = payload.currency_symbol;
+      toast('Storefront settings saved to SQLite database!', 'success');
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  });
+}
+
+// ==================== HERO BANNERS CMS ====================
+
+async function renderBanners(area) {
+  const { banners } = await adminApi.getBanners();
+  state.banners = banners || [];
+
+  area.innerHTML = `
+    <div class="panel-card">
+      <div class="panel-head">
+        <h3>Homepage Hero Banners (${state.banners.length})</h3>
+        <button class="btn-gold" id="addBannerBtn">+ Add Hero Banner</button>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th>Banner</th><th>CTA</th><th>Order</th><th>Status</th><th>Actions</th></tr></thead>
+          <tbody>
+            ${state.banners.map(b => `
+              <tr>
+                <td>
+                  <div style="display:flex;align-items:center;gap:12px">
+                    <img src="${esc(mediaUrl(b.image_url))}" class="thumb" style="width:68px;height:48px" />
+                    <div>
+                      <strong>${esc(b.title)}</strong>
+                      <div style="font-size:11.5px;color:var(--muted)">${esc(b.badge)} • ${esc(b.subtitle.slice(0, 60))}...</div>
+                    </div>
+                  </div>
+                </td>
+                <td>${esc(b.cta_text)} → <code>${esc(b.cta_link)}</code></td>
+                <td>${b.sort_order}</td>
+                <td><span class="pill ${b.active ? 'green' : 'gray'}">${b.active ? 'Live' : 'Hidden'}</span></td>
+                <td>
+                  <div style="display:flex;gap:6px">
+                    <button class="btn-outline btn-sm" data-edit-banner="${b.id}">Edit</button>
+                    <button class="btn-danger" data-del-banner="${b.id}">Delete</button>
+                  </div>
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+
+  $('addBannerBtn').addEventListener('click', () => openBannerModal(null));
+  area.querySelectorAll('[data-edit-banner]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const b = state.banners.find(x => x.id === Number(btn.dataset.editBanner));
+      if (b) openBannerModal(b);
+    });
+  });
+  area.querySelectorAll('[data-del-banner]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      if (!confirm('Delete this hero banner?')) return;
+      try {
+        await adminApi.deleteBanner(Number(btn.dataset.delBanner));
+        toast('Banner deleted from DB', 'success');
+        renderBanners(area);
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    });
+  });
+}
+
+function openBannerModal(b) {
+  const isEdit = Boolean(b);
+  openModal(`
+    <h3>${isEdit ? 'Edit Hero Banner' : 'Add Hero Banner'}</h3>
+    <form id="bannerForm" class="stack-form">
+      <div class="form-grid-2">
+        <div class="form-group"><label>Headline Title *</label><input id="bfTitle" value="${esc(b?.title || '')}" required /></div>
+        <div class="form-group"><label>Badge Text</label><input id="bfBadge" value="${esc(b?.badge || 'NEW DROP')}" /></div>
+      </div>
+      <div class="form-group"><label>Subtitle</label><textarea id="bfSub" rows="2">${esc(b?.subtitle || '')}</textarea></div>
+      <div class="form-grid-3">
+        <div class="form-group"><label>CTA Button Text</label><input id="bfCta" value="${esc(b?.cta_text || 'Shop Now')}" /></div>
+        <div class="form-group"><label>CTA Target</label><input id="bfLink" value="${esc(b?.cta_link || '#catalog')}" /></div>
+        <div class="form-group"><label>Sort Order</label><input type="number" id="bfSort" value="${b?.sort_order ?? 1}" /></div>
+      </div>
+      <div class="form-group"><label>Banner Image URL</label><input id="bfImg" value="${esc(b?.image_url || '/uploads/q7-brothers.png')}" /></div>
+      <label class="checkbox-row"><input type="checkbox" id="bfActive" ${b?.active !== 0 ? 'checked' : ''} /> Active on Homepage</label>
+      <div style="display:flex;justify-content:flex-end;gap:10px">
+        <button type="button" class="btn-outline" id="bfCancel">Cancel</button>
+        <button type="submit" class="btn-gold">Save Banner to DB</button>
+      </div>
+    </form>
+  `);
+  $('bfCancel').addEventListener('click', closeModal);
+  $('bannerForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const payload = {
+      title: $('bfTitle').value.trim(),
+      badge: $('bfBadge').value.trim(),
+      subtitle: $('bfSub').value.trim(),
+      cta_text: $('bfCta').value.trim(),
+      cta_link: $('bfLink').value.trim(),
+      sort_order: Number($('bfSort').value),
+      image_url: $('bfImg').value.trim(),
+      active: $('bfActive').checked
+    };
+    try {
+      if (isEdit) await adminApi.updateBanner(b.id, payload);
+      else await adminApi.createBanner(payload);
+      toast('Hero banner saved to database', 'success');
+      closeModal();
+      renderBanners($('contentArea'));
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  });
+}
+
+// ==================== CUSTOMERS & SUBSCRIBERS ====================
+
+async function renderCustomers(area) {
+  const { customers, subscribers } = await adminApi.getCustomers();
+  area.innerHTML = `
+    <div class="grid-2">
+      <div class="panel-card">
+        <div class="panel-head"><h3>Registered Customers (${customers.length})</h3></div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>Name</th><th>Email</th><th>Orders</th><th>Spent</th></tr></thead>
+            <tbody>
+              ${customers.map(c => `
+                <tr>
+                  <td><strong>${esc(c.name)}</strong><div style="font-size:11px;color:var(--muted)">${esc(c.phone || '')}</div></td>
+                  <td>${esc(c.email)}</td>
+                  <td>${c.order_count}</td>
+                  <td>${money(c.total_spent)}</td>
+                </tr>
+              `).join('') || '<tr><td colspan="4" style="color:var(--muted)">No registered customers yet</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="panel-card">
+        <div class="panel-head"><h3>Newsletter Subscribers (${subscribers.length})</h3></div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>Email</th><th>Subscribed On</th></tr></thead>
+            <tbody>
+              ${subscribers.map(s => `
+                <tr><td>${esc(s.email)}</td><td>${esc(s.created_at.slice(0, 10))}</td></tr>
+              `).join('') || '<tr><td colspan="2" style="color:var(--muted)">No subscribers yet</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+// ==================== AUDIT LOGS ====================
+
+async function renderLogs(area) {
+  const { logs } = await adminApi.getAuditLogs();
+  area.innerHTML = `
+    <div class="panel-card">
+      <div class="panel-head"><h3>Back-Office Database Audit Trail</h3></div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th>Timestamp</th><th>Officer</th><th>Action</th><th>Entity</th><th>Details</th></tr></thead>
+          <tbody>
+            ${logs.map(l => `
+              <tr>
+                <td style="white-space:nowrap;color:var(--muted)">${esc(l.created_at)}</td>
+                <td>${esc(l.admin_email)}</td>
+                <td><span class="pill gold">${esc(l.action)}</span></td>
+                <td>${esc(l.entity)} ${l.entity_id ? `#${esc(l.entity_id)}` : ''}</td>
+                <td>${esc(l.details)}</td>
+              </tr>
+            `).join('') || '<tr><td colspan="5" style="color:var(--muted)">No audit logs yet</td></tr>'}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+}
+
+// ==================== AUTH & BOOT ====================
+
+function showLogin() {
+  $('loginScreen').classList.remove('hidden');
+  $('adminApp').classList.add('hidden');
+}
+
+function showApp(user) {
+  state.user = user;
+  $('officerName').textContent = user.name;
+  $('officerEmail').textContent = user.email;
+  $('dbApiLabel').textContent = `Backend: ${API_BASE_URL}`;
+  $('loginScreen').classList.add('hidden');
+  $('adminApp').classList.remove('hidden');
+  switchView(state.currentView);
+}
+
+function wireEvents() {
+  document.querySelectorAll('.nav-item').forEach(btn => {
+    btn.addEventListener('click', () => switchView(btn.dataset.view));
+  });
+
+  $('sidebarToggle').addEventListener('click', () => {
+    $('sidebar').classList.toggle('open');
+  });
+
+  $('refreshViewBtn').addEventListener('click', () => switchView(state.currentView));
+  $('closeAdminModal').addEventListener('click', closeModal);
+  $('adminModal').addEventListener('click', (e) => {
+    if (e.target.id === 'adminModal') closeModal();
+  });
+
+  $('logoutBtn').addEventListener('click', async () => {
+    try { await adminApi.logout(); } catch { /* ignore */ }
+    setAdminToken('');
+    showLogin();
+  });
+
+  $('adminLoginForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errBox = $('loginError');
+    errBox.classList.add('hidden');
+    const btn = $('loginSubmitBtn');
+    btn.disabled = true;
+    btn.textContent = 'Authenticating...';
+    try {
+      const { token, user } = await adminApi.login($('loginEmail').value.trim(), $('loginPassword').value);
+      if (user.role !== 'admin') {
+        throw new Error('This account does not have Back Office officer privileges.');
+      }
+      setAdminToken(token);
+      toast(`Welcome, ${user.name}`, 'success');
+      showApp(user);
+    } catch (err) {
+      errBox.textContent = err.message;
+      errBox.classList.remove('hidden');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Sign In to Back Office';
+    }
+  });
+}
+
+async function init() {
+  wireEvents();
+  if (!getAdminToken()) {
+    showLogin();
+    return;
+  }
+  try {
+    const { user } = await adminApi.me();
+    if (user.role !== 'admin') {
+      setAdminToken('');
+      showLogin();
+      return;
+    }
+    showApp(user);
+  } catch {
+    setAdminToken('');
+    showLogin();
+  }
+}
+
+init();
