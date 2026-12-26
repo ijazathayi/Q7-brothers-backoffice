@@ -1,17 +1,54 @@
 import { API_BASE_URL } from './config.js';
 
 const TOKEN_KEY = 'q7_admin_token';
+const REFRESH_KEY = 'q7_admin_refresh';
 
 export function getAdminToken() {
   return localStorage.getItem(TOKEN_KEY) || '';
 }
 
-export function setAdminToken(token) {
-  if (token) localStorage.setItem(TOKEN_KEY, token);
-  else localStorage.removeItem(TOKEN_KEY);
+function getAdminRefreshToken() {
+  return localStorage.getItem(REFRESH_KEY) || '';
 }
 
-async function request(path, options = {}) {
+export function setAdminToken(token, refreshToken) {
+  if (token) {
+    localStorage.setItem(TOKEN_KEY, token);
+    if (refreshToken) localStorage.setItem(REFRESH_KEY, refreshToken);
+  } else {
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(REFRESH_KEY);
+  }
+}
+
+let refreshPromise = null;
+
+async function refreshAdminSession() {
+  const refreshToken = getAdminRefreshToken();
+  if (!refreshToken) return false;
+  if (!refreshPromise) {
+    refreshPromise = (async () => {
+      try {
+        const res = await fetch(`${API_BASE_URL}/api/auth/refresh`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refresh_token: refreshToken })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.token) return false;
+        setAdminToken(data.token, data.refresh_token || refreshToken);
+        return true;
+      } catch {
+        return false;
+      } finally {
+        refreshPromise = null;
+      }
+    })();
+  }
+  return refreshPromise;
+}
+
+async function request(path, options = {}, allowRetry = true) {
   const token = getAdminToken();
   const headers = {
     'Content-Type': 'application/json',
@@ -25,6 +62,11 @@ async function request(path, options = {}) {
   });
 
   const data = await res.json().catch(() => ({}));
+
+  if (res.status === 401 && allowRetry && path !== '/api/auth/login' && path !== '/api/auth/refresh' && getAdminRefreshToken()) {
+    if (await refreshAdminSession()) return request(path, options, false);
+  }
+
   if (!res.ok) {
     if (res.status === 401 && path !== '/api/auth/login') {
       setAdminToken('');

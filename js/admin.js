@@ -1190,11 +1190,12 @@ function wireEvents() {
     btn.disabled = true;
     btn.textContent = 'Authenticating...';
     try {
-      const { token, user } = await adminApi.login($('loginEmail').value.trim(), $('loginPassword').value);
-      if (user.role !== 'admin') {
+      const { token, refresh_token, user } = await adminApi.login($('loginEmail').value.trim(), $('loginPassword').value);
+      const roles = String(user.role || '').split(',').map(r => r.trim());
+      if (!roles.includes('admin') && !roles.includes('developer')) {
         throw new Error('This account does not have Back Office officer privileges.');
       }
-      setAdminToken(token);
+      setAdminToken(token, refresh_token);
       toast(`Welcome, ${user.name}`, 'success');
       showApp(user);
     } catch (err) {
@@ -1215,7 +1216,8 @@ async function init() {
   }
   try {
     const { user } = await adminApi.me();
-    if (user.role !== 'admin') {
+    const roles = String(user.role || '').split(',').map(r => r.trim());
+    if (!roles.includes('admin') && !roles.includes('developer')) {
       setAdminToken('');
       showLogin();
       return;
