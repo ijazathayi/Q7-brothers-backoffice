@@ -168,6 +168,17 @@ export const adminApi = {
   getCustomers: () => request('/api/admin/customers'),
   getAuditLogs: () => request('/api/admin/audit-logs'),
 
+  // Custom T-shirt designs
+  getCustomDesigns: () => request('/api/admin/custom-designs'),
+  getCustomDesign: (id) => request(`/api/admin/custom-designs/${id}`),
+  updateCustomDesignStatus: (id, status) => request(`/api/admin/custom-designs/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status })
+  }),
+  deleteCustomDesign: (id) => request(`/api/admin/custom-designs/${id}`, {
+    method: 'DELETE'
+  }),
+
   // Employees & Roles (developer only)
   getUsers: () => request('/api/admin/users'),
   createUser: (payload) => request('/api/admin/users', {

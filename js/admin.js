@@ -2,6 +2,7 @@ import { API_BASE_URL, mediaUrl } from './config.js';
 import { adminApi, getAdminToken, setAdminToken } from './api.js';
 import { initImageLoaders } from './img-loader.js';
 import { initPasswordToggles } from './password-toggle.js';
+import { initDesignViewer } from './design-viewer.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -81,6 +82,7 @@ const VIEW_META = {
   coupons: ['Coupons & Promotions', 'Manage discount codes validated by the backend'],
   cms: ['Storefront Data (CMS)', 'Update announcement bar, branding, shipping, contact & copy'],
   banners: ['Hero Banners', 'Control homepage hero slides stored in the database'],
+  customDesigns: ['Custom T-Shirt Designs', 'Designs saved from the storefront Custom T-Shirts Editor'],
   customers: ['Customers & Subscribers', 'Registered shoppers and newsletter inner circle'],
   employees: ['Employees & Roles', 'Create accounts, edit details, change roles, and delete users — developer only'],
   logs: ['Audit Logs', 'History of all back-office mutations committed to SQLite']
@@ -109,6 +111,7 @@ async function switchView(view) {
       case 'coupons': await renderCoupons(area); break;
       case 'cms': await renderCms(area); break;
       case 'banners': await renderBanners(area); break;
+      case 'customDesigns': await renderCustomDesigns(area); break;
       case 'customers': await renderCustomers(area); break;
       case 'employees': await renderEmployees(area); break;
       case 'logs': await renderLogs(area); break;
@@ -674,6 +677,11 @@ async function renderOrders(area) {
       <div class="panel-head">
         <h3>Customer Orders (${state.orders.length})</h3>
         <div class="toolbar-row">
+          <select id="orderViewMode" class="search-input" style="min-width:120px">
+            <option value="list">List view</option>
+            <option value="grid">Grid view</option>
+            <option value="images">Image view</option>
+          </select>
           <select id="orderStatusFilter" class="search-input" style="min-width:160px">
             <option value="all">All Statuses</option>
             ${statuses.map(s => `<option value="${s}">${s.toUpperCase()}</option>`).join('')}
@@ -681,41 +689,93 @@ async function renderOrders(area) {
           <input type="search" id="orderSearch" class="search-input" placeholder="Search order #, customer..." />
         </div>
       </div>
-      <div class="table-wrap">
-        <table class="data-table">
-          <thead><tr><th>Order #</th><th>Customer</th><th>Items</th><th>Total</th><th>Payment</th><th>Status</th><th>Action</th></tr></thead>
-          <tbody id="ordersTbody"></tbody>
-        </table>
-      </div>
+      <div id="ordersContainer"></div>
     </div>
   `;
 
   const paint = () => {
     const sf = $('orderStatusFilter').value;
     const q = $('orderSearch').value.trim().toLowerCase();
+    const mode = $('orderViewMode') ? $('orderViewMode').value : 'list';
     const list = state.orders.filter(o => {
       if (sf !== 'all' && o.status !== sf) return false;
       if (q && !o.order_number.toLowerCase().includes(q) && !o.customer_name.toLowerCase().includes(q) && !o.email.toLowerCase().includes(q)) return false;
       return true;
     });
 
-    $('ordersTbody').innerHTML = list.map(o => `
-      <tr>
-        <td><strong>${esc(o.order_number)}</strong><div style="font-size:11px;color:var(--muted)">${esc(o.created_at.slice(0, 16))}</div></td>
-        <td><strong>${esc(o.customer_name)}</strong><div style="font-size:11.5px;color:var(--muted)">${esc(o.email)} • ${esc(o.phone)}</div></td>
-        <td>${o.items.length} item(s)</td>
-        <td><strong>${money(o.total)}</strong></td>
-        <td>${esc(o.payment_method)}</td>
-        <td>
-          <select class="inline-input" style="width:128px" data-order-status="${o.id}">
-            ${statuses.map(s => `<option value="${s}" ${o.status === s ? 'selected' : ''}>${s.toUpperCase()}</option>`).join('')}
-          </select>
-        </td>
-        <td><button class="btn-outline btn-sm" data-view-order="${o.id}">Details</button></td>
-      </tr>
-    `).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--muted)">No matching orders.</td></tr>';
+    const container = $('ordersContainer');
+    if (!container) return;
 
-    $('ordersTbody').querySelectorAll('[data-order-status]').forEach(sel => {
+    const statusSelectHtml = (o) => `
+      <select class="inline-input" style="width:128px" data-order-status="${o.id}">
+        ${statuses.map(s => `<option value="${s}" ${o.status === s ? 'selected' : ''}>${s.toUpperCase()}</option>`).join('')}
+      </select>`;
+
+    const detailsBtn = (o) => `<button class="btn-outline btn-sm" data-view-order="${o.id}">Details</button>`;
+
+    if (mode === 'list') {
+      container.innerHTML = `
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>Order #</th><th>Customer</th><th>Items</th><th>Total</th><th>Payment</th><th>Status</th><th>Action</th></tr></thead>
+            <tbody id="ordersTbody"></tbody>
+          </table>
+        </div>
+      `;
+      const tbody = container.querySelector('#ordersTbody');
+      tbody.innerHTML = list.map(o => `
+        <tr>
+          <td><strong>${esc(o.order_number)}</strong><div style="font-size:11px;color:var(--muted)">${esc(o.created_at.slice(0, 16))}</div></td>
+          <td><strong>${esc(o.customer_name)}</strong><div style="font-size:11.5px;color:var(--muted)">${esc(o.email)} • ${esc(o.phone)}</div></td>
+          <td>${o.items.length} item(s)</td>
+          <td><strong>${money(o.total)}</strong></td>
+          <td>${esc(o.payment_method)}</td>
+          <td>${statusSelectHtml(o)}</td>
+          <td>${detailsBtn(o)}</td>
+        </tr>
+      `).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--muted)">No matching orders.</td></tr>';
+    } else if (mode === 'grid') {
+      container.innerHTML = `
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px">
+          ${list.map(o => `
+            <div class="panel-card" style="padding:12px">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+                <strong>${esc(o.order_number)}</strong>
+                <span style="font-size:11px;color:var(--muted)">${esc(o.created_at.slice(0, 16))}</span>
+              </div>
+              <div style="font-size:13px;margin-bottom:4px"><strong>${esc(o.customer_name)}</strong></div>
+              <div style="font-size:11.5px;color:var(--muted);margin-bottom:8px">${esc(o.email)}</div>
+              <div style="font-size:12px;margin-bottom:6px">${o.items.length} item(s) • ${money(o.total)}</div>
+              <div style="margin-bottom:8px">${statusSelectHtml(o)}</div>
+              ${detailsBtn(o)}
+            </div>
+          `).join('') || '<p style="color:var(--muted)">No matching orders.</p>'}
+        </div>
+      `;
+    } else {
+      // image view: show product images for each order
+      container.innerHTML = `
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px">
+          ${list.map(o => `
+            <div class="panel-card" style="padding:12px">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+                <strong>${esc(o.order_number)}</strong>
+                <span style="font-size:11px;color:var(--muted)">${esc(o.created_at.slice(0, 16))}</span>
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
+                ${o.items.map(i => `<img src="${esc(mediaUrl(i.image_url || '/uploads/q7-logo.png'))}" alt="${esc(i.product_name)}" title="${esc(i.product_name)}" style="width:56px;height:56px;object-fit:cover;border-radius:6px;border:1px solid var(--border)" />`).join('')}
+              </div>
+              <div style="font-size:13px;margin-bottom:4px"><strong>${esc(o.customer_name)}</strong></div>
+              <div style="font-size:12px;margin-bottom:6px">${o.items.length} item(s) • ${money(o.total)} • ${esc(o.payment_method)}</div>
+              <div style="margin-bottom:8px">${statusSelectHtml(o)}</div>
+              ${detailsBtn(o)}
+            </div>
+          `).join('') || '<p style="color:var(--muted)">No matching orders.</p>'}
+        </div>
+      `;
+    }
+
+    container.querySelectorAll('[data-order-status]').forEach(sel => {
       sel.addEventListener('change', async () => {
         try {
           await adminApi.updateOrderStatus(Number(sel.dataset.orderStatus), sel.value);
@@ -727,7 +787,7 @@ async function renderOrders(area) {
       });
     });
 
-    $('ordersTbody').querySelectorAll('[data-view-order]').forEach(btn => {
+    container.querySelectorAll('[data-view-order]').forEach(btn => {
       btn.addEventListener('click', () => {
         const o = state.orders.find(x => x.id === Number(btn.dataset.viewOrder));
         if (!o) return;
@@ -776,6 +836,7 @@ async function renderOrders(area) {
   paint();
   $('orderStatusFilter').addEventListener('change', paint);
   $('orderSearch').addEventListener('input', paint);
+  if ($('orderViewMode')) $('orderViewMode').addEventListener('change', paint);
 }
 
 // ==================== COUPONS ====================
@@ -1469,6 +1530,77 @@ function wireEvents() {
       btn.disabled = false;
       btn.textContent = 'Sign In to Back Office';
     }
+  });
+}
+
+async function renderCustomDesigns(area) {
+  const data = await adminApi.getCustomDesigns();
+  const designs = data.designs || [];
+  area.innerHTML = `
+    <div class="panel-card">
+      <div class="panel-head"><h3>Custom T-Shirt Designs (${designs.length})</h3></div>
+      ${designs.length ? designs.map(d => `
+        <div class="panel-card" style="margin-bottom:14px">
+          <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start">
+            <div style="flex:0 0 160px">
+              ${d.image_front_url ? `<img src="${esc(mediaUrl(d.image_front_url))}" alt="Front design" style="width:100%;border-radius:8px;border:1px solid var(--border)" />` : '<div style="width:100%;height:160px;display:flex;align-items:center;justify-content:center;background:var(--surface-2);border-radius:8px;color:var(--muted)">No front image</div>'}
+              <div style="font-size:11px;color:var(--muted);margin-top:4px;text-align:center">Front 2D</div>
+            </div>
+            <div style="flex:0 0 160px">
+              ${d.image_back_url ? `<img src="${esc(mediaUrl(d.image_back_url))}" alt="Back design" style="width:100%;border-radius:8px;border:1px solid var(--border)" />` : '<div style="width:100%;height:160px;display:flex;align-items:center;justify-content:center;background:var(--surface-2);border-radius:8px;color:var(--muted)">No back image</div>'}
+              <div style="font-size:11px;color:var(--muted);margin-top:4px;text-align:center">Back 2D</div>
+            </div>
+            <div style="flex:1;min-width:220px">
+              <div style="font-weight:700;font-size:15px;margin-bottom:4px">${esc(d.name || 'Untitled design')} <span class="pill ${d.status === 'new' ? 'gold' : 'gray'}" style="margin-left:8px">${esc(d.status || 'new')}</span></div>
+              <div style="font-size:12px;color:var(--muted);margin-bottom:8px">${esc(d.created_at || '')}${d.customer_email ? ' • ' + esc(d.customer_email) : ''}</div>
+              <div style="font-size:12px;margin-bottom:8px"><strong>3D metadata:</strong> ${d.metadata && d.metadata.sides ? Object.keys(d.metadata.sides).map(s => `${s}: ${(d.metadata.sides[s] || []).length} layer(s)`).join(', ') : 'none'}</div>
+              ${Array.isArray(d.raw_images) && d.raw_images.length ? `
+                <div style="font-size:12px;margin-bottom:8px"><strong>Raw uploads:</strong></div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap">
+                  ${d.raw_images.map(u => `<img src="${esc(mediaUrl(u))}" alt="raw" style="width:48px;height:48px;object-fit:cover;border-radius:6px;border:1px solid var(--border)" />`).join('')}
+                </div>
+              ` : ''}
+              ${d.metadata ? `<details style="margin-top:8px"><summary style="cursor:pointer;font-size:12px;color:var(--muted)">View full metadata</summary><pre style="font-size:11px;white-space:pre-wrap;max-height:240px;overflow:auto;background:var(--surface-2);padding:8px;border-radius:6px;margin-top:6px">${esc(JSON.stringify(d.metadata, null, 2))}</pre></details>` : ''}
+              <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+                <button class="btn-gold btn-sm" data-design-view3d="${d.id}" data-front="${esc(d.image_front_url || '')}" data-back="${esc(d.image_back_url || '')}">View 3D</button>
+                <button class="btn-outline btn-sm" data-design-status="${d.id}" data-status="in_progress">Mark In Progress</button>
+                <button class="btn-outline btn-sm" data-design-status="${d.id}" data-status="done">Mark Done</button>
+                <button class="btn-outline btn-sm" data-design-delete="${d.id}" style="color:#ef4444">Delete</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      `).join('') : '<p style="color:var(--muted)">No custom designs saved yet.</p>'}
+    </div>
+  `;
+
+  area.querySelectorAll('[data-design-status]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      try {
+        await adminApi.updateCustomDesignStatus(Number(btn.dataset.designStatus), btn.dataset.status);
+        toast('Status updated', 'success');
+        await renderCustomDesigns(area);
+      } catch (e) { toast(e.message, 'error'); }
+    });
+  });
+  area.querySelectorAll('[data-design-delete]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      if (!confirm('Delete this design?')) return;
+      try {
+        await adminApi.deleteCustomDesign(Number(btn.dataset.designDelete));
+        toast('Design deleted', 'success');
+        await renderCustomDesigns(area);
+      } catch (e) { toast(e.message, 'error'); }
+    });
+  });
+  area.querySelectorAll('[data-design-view3d]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const front = btn.dataset.front || '';
+      const back = btn.dataset.back || '';
+      openModal(`<div style="height:420px;width:100%"><div id="designViewerContainer" style="width:100%;height:100%"></div></div>`);
+      const c = document.getElementById('designViewerContainer');
+      initDesignViewer(c, front, back).catch(err => { c.textContent = '3D failed: ' + (err && err.message ? err.message : err); });
+    });
   });
 }
 
