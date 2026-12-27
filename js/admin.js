@@ -1,6 +1,7 @@
 import { API_BASE_URL, mediaUrl } from './config.js';
 import { adminApi, getAdminToken, setAdminToken } from './api.js';
 import { initImageLoaders } from './img-loader.js';
+import { initPasswordToggles } from './password-toggle.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -1295,6 +1296,7 @@ function openEmployeeModal(user) {
     </form>
   `);
 
+  initPasswordToggles($('adminModalBody'));
   $('efCancel').addEventListener('click', closeModal);
   $('employeeForm').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -1433,6 +1435,7 @@ function wireEvents() {
 async function init() {
   initImageLoaders();
   wireEvents();
+  initPasswordToggles();
   if (!getAdminToken()) {
     showLogin();
     return;
