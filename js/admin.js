@@ -1,5 +1,6 @@
 import { API_BASE_URL, mediaUrl } from './config.js';
 import { adminApi, getAdminToken, setAdminToken } from './api.js';
+import { initImageLoaders } from './img-loader.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -1209,6 +1210,7 @@ function wireEvents() {
 }
 
 async function init() {
+  initImageLoaders();
   wireEvents();
   if (!getAdminToken()) {
     showLogin();
