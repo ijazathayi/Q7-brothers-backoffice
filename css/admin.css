@@ -103,6 +103,18 @@ img { max-width: 100%; display: block; }
   font-weight: 700;
 }
 
+.login-credit a,
+.side-credit a {
+  text-decoration: none;
+}
+
+.login-credit a:hover,
+.login-credit a:focus-visible,
+.side-credit a:hover,
+.side-credit a:focus-visible {
+  text-decoration: underline;
+}
+
 .side-credit {
   margin-top: 10px;
   font-size: 11px;
