@@ -649,14 +649,26 @@ table.data-table {
   .menu-toggle { display: grid; place-items: center; }
   .arch-chip { display: none; }
   .form-grid-2, .form-grid-3 { grid-template-columns: 1fr; }
-  .topbar { height: auto; min-height: 64px; padding: 12px 14px; gap: 10px; }
-  .topbar-left h2 { font-size: 19px; }
+  .grid-2 > *, .kpi-grid > *, .form-grid-2 > *, .form-grid-3 > * { min-width: 0; }
+  .topbar { height: auto; min-height: 64px; padding: 12px 14px; gap: 10px; flex-wrap: wrap; }
+  .topbar-left { flex: 1 1 170px; min-width: 0; gap: 10px; }
+  .topbar-left > div { min-width: 0; }
+  .topbar-left h2 { font-size: 19px; overflow-wrap: anywhere; }
   .topbar-left p { font-size: 11px; }
+  .topbar-right { flex-shrink: 0; }
+  .topbar-right .btn-outline { white-space: nowrap; }
   .content-area { padding: 16px 14px 44px; }
-  .panel-card { padding: 15px; }
+  .panel-card { padding: 15px; min-width: 0; }
+  .table-wrap { width: 100%; max-width: 100%; -webkit-overflow-scrolling: touch; }
+  .data-table { min-width: 640px; }
+  .data-table th:first-child, .data-table td:first-child { min-width: 190px; }
   .toolbar-row { width: 100%; }
-  .search-input { min-width: 0; width: 100%; font-size: 15px; }
+  .toolbar-row > * { min-width: 0; }
+  .search-input { min-width: 0; width: 100%; font-size: 16px; }
+  .form-group input, .form-group select, .form-group textarea { font-size: 16px; width: 100%; min-width: 0; }
   .upload-box { flex-direction: column; align-items: flex-start; }
+  .upload-box > div { width: 100%; min-width: 0; }
+  .upload-box input { width: 100%; max-width: 100%; }
   .modal { padding: 10px; }
   .modal-dialog { padding: 20px 16px; }
   .data-table th, .data-table td { padding: 10px 8px; font-size: 12.5px; }
@@ -666,6 +678,9 @@ table.data-table {
   .kpi-grid { grid-template-columns: 1fr; gap: 12px; }
   .kpi-val { font-size: 28px; }
   .login-card { padding: 24px 18px; }
+  .topbar-right { width: 100%; justify-content: flex-end; }
+  .panel-head h3 { font-size: 18px; }
+  .modal-dialog h3 { font-size: 20px; padding-right: 34px; }
   .toast-stack { left: 14px; right: 14px; bottom: 14px; }
   .toast { text-align: center; }
 }

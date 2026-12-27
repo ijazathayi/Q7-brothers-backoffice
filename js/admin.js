@@ -427,12 +427,12 @@ function openProductModal(prod) {
         </div>
       </div>
 
-      <div style="display:flex;gap:24px">
+      <div style="display:flex;gap:10px 24px;flex-wrap:wrap">
         <label class="checkbox-row"><input type="checkbox" id="pfActive" ${prod?.active !== false ? 'checked' : ''} /> Active (Visible on Storefront)</label>
         <label class="checkbox-row"><input type="checkbox" id="pfFeatured" ${prod?.featured ? 'checked' : ''} /> Featured Drop</label>
       </div>
 
-      <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:8px">
+      <div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;margin-top:8px">
         <button type="button" class="btn-outline" id="pfCancel">Cancel</button>
         <button type="submit" class="btn-gold">${isEdit ? 'Save Changes to DB' : 'Create Product in DB'}</button>
       </div>
@@ -629,7 +629,7 @@ function openCategoryModal(cat) {
       <div class="form-group"><label>Description</label><textarea id="cfDesc" rows="2">${esc(cat?.description || '')}</textarea></div>
       <div class="form-group"><label>Image URL</label><input id="cfImg" value="${esc(cat?.image_url || '/uploads/q7-brothers.png')}" /></div>
       <label class="checkbox-row"><input type="checkbox" id="cfActive" ${cat?.active !== 0 ? 'checked' : ''} /> Visible on Storefront</label>
-      <div style="display:flex;justify-content:flex-end;gap:10px">
+      <div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap">
         <button type="button" class="btn-outline" id="cfCancel">Cancel</button>
         <button type="submit" class="btn-gold">Save to DB</button>
       </div>
@@ -729,7 +729,7 @@ async function renderOrders(area) {
         if (!o) return;
         openModal(`
           <h3>Order ${esc(o.order_number)}</h3>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:16px;font-size:13px">
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;margin-bottom:16px;font-size:13px">
             <div class="panel-card" style="padding:12px">
               <strong style="color:var(--gold-bright)">Customer</strong>
               <div>${esc(o.customer_name)}</div>
@@ -825,7 +825,7 @@ async function renderCoupons(area) {
           <div class="form-group"><label>Min Order</label><input type="number" id="cpMin" min="0" value="0" /></div>
           <div class="form-group"><label>Expiry Date</label><input type="date" id="cpExp" /></div>
         </div>
-        <div style="display:flex;justify-content:flex-end;gap:10px">
+        <div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap">
           <button type="button" class="btn-outline" id="cpCancel">Cancel</button>
           <button type="submit" class="btn-gold">Save Coupon to DB</button>
         </div>
@@ -1045,7 +1045,7 @@ function openBannerModal(b) {
       </div>
       <div class="form-group"><label>Banner Image URL</label><input id="bfImg" value="${esc(b?.image_url || '/uploads/q7-brothers.png')}" /></div>
       <label class="checkbox-row"><input type="checkbox" id="bfActive" ${b?.active !== 0 ? 'checked' : ''} /> Active on Homepage</label>
-      <div style="display:flex;justify-content:flex-end;gap:10px">
+      <div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap">
         <button type="button" class="btn-outline" id="bfCancel">Cancel</button>
         <button type="submit" class="btn-gold">Save Banner to DB</button>
       </div>
