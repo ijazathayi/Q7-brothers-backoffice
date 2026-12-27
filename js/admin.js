@@ -928,6 +928,24 @@ async function renderCms(area) {
 
         <div class="form-group"><label>About Section Heading</label><input id="sAboutHead" value="${esc(s.about_heading || '')}" /></div>
         <div class="form-group"><label>About Section Copy</label><textarea id="sAboutText" rows="3">${esc(s.about_text || '')}</textarea></div>
+
+        <h4 class="form-section-title">Owner Profile (About Section)</h4>
+        <div class="form-grid-2">
+          <div class="form-group"><label for="sOwnerName">Owner Name</label><input id="sOwnerName" value="${esc(s.owner_name || '')}" maxlength="100" placeholder="Owner full name" /></div>
+          <div class="form-group"><label for="sOwnerTitle">Owner Title / Role</label><input id="sOwnerTitle" value="${esc(s.owner_title || '')}" maxlength="100" placeholder="Founder, Q7 Brothers" /></div>
+        </div>
+        <div class="form-group"><label for="sOwnerBio">About the Owner (details & description)</label><textarea id="sOwnerBio" rows="4" maxlength="1500" placeholder="Short story and details about the owner.">${esc(s.owner_bio || '')}</textarea></div>
+        <div class="form-group">
+          <label for="sOwnerImageUrl">Owner Photo (upload an image or paste a URL)</label>
+          <div class="upload-box">
+            <img id="sOwnerPreview" src="${esc(mediaUrl(s.owner_image || '/uploads/q7-brothers.png'))}" class="upload-preview" alt="Owner photo preview" />
+            <div style="flex:1;display:flex;flex-direction:column;gap:8px">
+              <input type="text" id="sOwnerImageUrl" value="${esc(s.owner_image || '')}" placeholder="/uploads/... or https://..." />
+              <input type="file" id="sOwnerFile" accept="image/png,image/jpeg,image/webp,image/gif" />
+            </div>
+          </div>
+        </div>
+
         <div class="form-group"><label>Footer Copyright Text</label><input id="sFooter" value="${esc(s.footer_text || '')}" /></div>
 
         <div style="display:flex;justify-content:flex-end">
@@ -936,6 +954,24 @@ async function renderCms(area) {
       </form>
     </div>
   `;
+
+  $('sOwnerImageUrl').addEventListener('input', () => {
+    $('sOwnerPreview').src = mediaUrl($('sOwnerImageUrl').value.trim());
+  });
+
+  $('sOwnerFile').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const dataUrl = await readFileAsDataUrl(file);
+      const res = await adminApi.uploadImage(dataUrl);
+      $('sOwnerImageUrl').value = res.url;
+      $('sOwnerPreview').src = mediaUrl(res.url);
+      toast('Owner photo uploaded', 'success');
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  });
 
   $('cmsForm').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -955,12 +991,16 @@ async function renderCms(area) {
       instagram_handle: $('sInsta').value.trim(),
       about_heading: $('sAboutHead').value.trim(),
       about_text: $('sAboutText').value.trim(),
+      owner_name: $('sOwnerName').value.trim(),
+      owner_title: $('sOwnerTitle').value.trim(),
+      owner_bio: $('sOwnerBio').value.trim(),
+      owner_image: $('sOwnerImageUrl').value.trim(),
       footer_text: $('sFooter').value.trim()
     };
     try {
       await adminApi.saveSettings(payload);
       state.currency = payload.currency_symbol;
-      toast('Storefront settings saved to SQLite database!', 'success');
+      toast('Storefront settings saved!', 'success');
     } catch (err) {
       toast(err.message, 'error');
     }

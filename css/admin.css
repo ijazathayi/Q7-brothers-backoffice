@@ -90,6 +90,37 @@ img { max-width: 100%; display: block; }
   margin-bottom: 20px;
 }
 
+.login-credit {
+  margin-top: 18px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.login-credit strong,
+.side-credit strong {
+  color: var(--gold-bright);
+  font-weight: 700;
+}
+
+.side-credit {
+  margin-top: 10px;
+  font-size: 11px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.form-section-title {
+  font-family: var(--font-display);
+  font-size: 18px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--gold-bright);
+  margin-top: 6px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
 .login-hint {
   margin-top: 16px;
   font-size: 12px;
