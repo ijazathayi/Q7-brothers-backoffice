@@ -13,6 +13,7 @@ const state = {
   orders: [],
   coupons: [],
   banners: [],
+  employees: [],
   settings: {}
 };
 
@@ -80,6 +81,7 @@ const VIEW_META = {
   cms: ['Storefront Data (CMS)', 'Update announcement bar, branding, shipping, contact & copy'],
   banners: ['Hero Banners', 'Control homepage hero slides stored in the database'],
   customers: ['Customers & Subscribers', 'Registered shoppers and newsletter inner circle'],
+  employees: ['Employees & Roles', 'Create accounts, edit details, change roles, and delete users — developer only'],
   logs: ['Audit Logs', 'History of all back-office mutations committed to SQLite']
 };
 
@@ -107,6 +109,7 @@ async function switchView(view) {
       case 'cms': await renderCms(area); break;
       case 'banners': await renderBanners(area); break;
       case 'customers': await renderCustomers(area); break;
+      case 'employees': await renderEmployees(area); break;
       case 'logs': await renderLogs(area); break;
     }
   } catch (err) {
@@ -1118,6 +1121,221 @@ async function renderCustomers(area) {
   `;
 }
 
+// ==================== EMPLOYEES & ROLES (DEVELOPER) ====================
+
+const ROLE_OPTIONS = [
+  ['customer', 'Customer — storefront shopper only'],
+  ['admin', 'Admin — full Back Office access'],
+  ['developer', 'Developer — full Back Office access + this dashboard'],
+  ['admin,developer', 'Admin + Developer — both staff roles']
+];
+
+function roleParts(role) {
+  return String(role || '').split(',').map(r => r.trim()).filter(Boolean);
+}
+
+function hasRole(role, wanted) {
+  return roleParts(role).includes(wanted);
+}
+
+function isDeveloper() {
+  return Boolean(state.user && hasRole(state.user.role, 'developer'));
+}
+
+function roleLabel(role) {
+  const parts = roleParts(role);
+  if (parts.includes('admin') && parts.includes('developer')) return 'Admin + Developer';
+  if (parts.includes('developer')) return 'Developer';
+  if (parts.includes('admin')) return 'Admin';
+  return 'Customer';
+}
+
+function rolePillClass(role) {
+  const parts = roleParts(role);
+  if (parts.includes('developer')) return 'gold';
+  if (parts.includes('admin')) return 'blue';
+  return 'gray';
+}
+
+async function renderEmployees(area) {
+  if (!isDeveloper()) {
+    area.innerHTML = '<div class="error-box">Only a developer account can manage employees and roles.</div>';
+    return;
+  }
+  const { users } = await adminApi.getUsers();
+  state.employees = users || [];
+  const staffCount = state.employees.filter(u => hasRole(u.role, 'admin') || hasRole(u.role, 'developer')).length;
+
+  area.innerHTML = `
+    <div class="panel-card">
+      <div class="panel-head">
+        <div>
+          <h3>Team &amp; User Accounts (${state.employees.length})</h3>
+          <p class="panel-sub">${staffCount} staff account(s). You are signed in as <strong>${esc(state.user.email)}</strong>.</p>
+        </div>
+        <button class="btn-gold" id="addEmployeeBtn">+ Add Employee</button>
+      </div>
+      <div class="toolbar-row" style="margin-bottom:14px">
+        <select id="empRoleFilter" class="search-input" style="min-width:190px">
+          <option value="all">All Roles</option>
+          <option value="staff">Staff (Admin / Developer)</option>
+          <option value="customer">Customers</option>
+          <option value="developer">Developer</option>
+          <option value="admin">Admin</option>
+        </select>
+        <input type="search" id="empSearch" class="search-input" placeholder="Search name, email, mobile..." />
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th>Employee / User</th><th>Email</th><th>Mobile</th><th>Role</th><th>Orders</th><th>Sign-In</th><th>Actions</th></tr></thead>
+          <tbody id="empTbody"></tbody>
+        </table>
+      </div>
+    </div>
+  `;
+
+  const paint = () => {
+    const rf = $('empRoleFilter').value;
+    const q = $('empSearch').value.trim().toLowerCase();
+    const list = state.employees.filter(u => {
+      const isStaff = hasRole(u.role, 'admin') || hasRole(u.role, 'developer');
+      if (rf === 'staff' && !isStaff) return false;
+      if (rf === 'customer' && isStaff) return false;
+      if (rf === 'developer' && !hasRole(u.role, 'developer')) return false;
+      if (rf === 'admin' && !hasRole(u.role, 'admin')) return false;
+      if (q && !`${u.name} ${u.email} ${u.phone || ''}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+
+    $('empTbody').innerHTML = list.map(u => {
+      const isSelf = Number(u.id) === Number(state.user.id);
+      return `
+        <tr>
+          <td>
+            <strong>${esc(u.name)}</strong>${isSelf ? ' <span class="pill green">You</span>' : ''}
+            <div style="font-size:11px;color:var(--muted)">#${u.id} • Joined ${esc(String(u.created_at || '').slice(0, 10))}</div>
+          </td>
+          <td>${esc(u.email)}</td>
+          <td>${esc(u.phone || '—')}</td>
+          <td><span class="pill ${rolePillClass(u.role)}">${esc(roleLabel(u.role))}</span></td>
+          <td>${Number(u.order_count || 0)}</td>
+          <td><span class="pill ${u.auth_linked ? 'green' : 'amber'}">${u.auth_linked ? 'Linked' : 'No login'}</span></td>
+          <td>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <button class="btn-outline btn-sm" data-edit-user="${u.id}">Edit</button>
+              ${isSelf ? '' : `<button class="btn-danger" data-del-user="${u.id}">Delete</button>`}
+            </div>
+          </td>
+        </tr>
+      `;
+    }).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--muted)">No accounts match this filter.</td></tr>';
+
+    $('empTbody').querySelectorAll('[data-edit-user]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const u = state.employees.find(x => Number(x.id) === Number(btn.dataset.editUser));
+        if (u) openEmployeeModal(u);
+      });
+    });
+
+    $('empTbody').querySelectorAll('[data-del-user]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const u = state.employees.find(x => Number(x.id) === Number(btn.dataset.delUser));
+        if (!u) return;
+        if (!confirm(`Delete "${u.name}" (${u.email})?\n\nThis removes the sign-in account and profile. Past orders stay in the database.`)) return;
+        try {
+          await adminApi.deleteUser(u.id);
+          toast(`Deleted ${u.name}`, 'success');
+          renderEmployees(area);
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      });
+    });
+  };
+
+  $('empRoleFilter').addEventListener('change', paint);
+  $('empSearch').addEventListener('input', paint);
+  $('addEmployeeBtn').addEventListener('click', () => openEmployeeModal(null));
+  paint();
+}
+
+function openEmployeeModal(user) {
+  const isEdit = Boolean(user);
+  const isSelf = isEdit && Number(user.id) === Number(state.user.id);
+  const currentRole = isEdit && ROLE_OPTIONS.some(o => o[0] === user.role) ? user.role : 'admin';
+
+  openModal(`
+    <h3>${isEdit ? 'Edit Employee / User' : 'Add Employee'}</h3>
+    <form id="employeeForm" class="stack-form">
+      <div class="form-grid-2">
+        <div class="form-group"><label for="efName">Full Name *</label><input id="efName" value="${esc(user?.name || '')}" maxlength="100" required /></div>
+        <div class="form-group"><label for="efPhone">Mobile Number *</label><input id="efPhone" value="${esc(user?.phone || '')}" placeholder="+91 98765 43210" required /></div>
+      </div>
+      <div class="form-group"><label for="efEmail">Login Email *</label><input type="email" id="efEmail" value="${esc(user?.email || '')}" required /></div>
+      <div class="form-grid-2">
+        <div class="form-group">
+          <label for="efRole">Role</label>
+          <select id="efRole" ${isSelf ? 'disabled' : ''}>
+            ${ROLE_OPTIONS.map(([val, label]) => `<option value="${val}" ${val === currentRole ? 'selected' : ''}>${label}</option>`).join('')}
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="efPassword">${isEdit ? 'New Password (optional)' : 'Password *'}</label>
+          <input type="password" id="efPassword" autocomplete="new-password" minlength="6" placeholder="${isEdit ? 'Leave empty to keep current password' : 'At least 6 characters'}" ${isEdit ? '' : 'required'} />
+        </div>
+      </div>
+      ${isSelf ? '<p class="form-hint">You cannot change your own role or delete your own account. Ask another developer to do it.</p>' : ''}
+      ${isEdit
+        ? '<p class="form-hint">A new email or password works at the next sign-in. A role change applies the next time that person loads the Back Office.</p>'
+        : '<p class="form-hint">The new account can sign in at once with this email and password. Admin and developer roles get full Back Office access.</p>'}
+      <div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap">
+        <button type="button" class="btn-outline" id="efCancel">Cancel</button>
+        <button type="submit" class="btn-gold">${isEdit ? 'Save Changes' : 'Create Account'}</button>
+      </div>
+    </form>
+  `);
+
+  $('efCancel').addEventListener('click', closeModal);
+  $('employeeForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const payload = {
+      name: $('efName').value.trim(),
+      email: $('efEmail').value.trim(),
+      phone: $('efPhone').value.trim(),
+      role: $('efRole').value,
+      password: $('efPassword').value
+    };
+    if (isEdit && !payload.password) delete payload.password;
+    const btn = e.submitter || e.target.querySelector('button[type="submit"]');
+    if (btn) btn.disabled = true;
+    try {
+      if (isEdit) {
+        await adminApi.updateUser(user.id, payload);
+        toast(`Saved ${payload.name}`, 'success');
+        if (isSelf) {
+          try {
+            const { user: fresh } = await adminApi.me();
+            state.user = fresh;
+            $('officerName').textContent = fresh.name;
+            $('officerEmail').textContent = fresh.email;
+          } catch { /* keep the current officer display */ }
+        }
+      } else {
+        const res = await adminApi.createUser(payload);
+        toast(res.email_confirmation_required
+          ? 'Employee created. They must confirm their email before the first sign-in.'
+          : `Employee ${payload.name} created`, 'success');
+      }
+      closeModal();
+      renderEmployees($('contentArea'));
+    } catch (err) {
+      toast(err.message, 'error');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+}
+
 // ==================== AUDIT LOGS ====================
 
 async function renderLogs(area) {
@@ -1157,6 +1375,9 @@ function showApp(user) {
   $('officerName').textContent = user.name;
   $('officerEmail').textContent = user.email;
   $('dbApiLabel').textContent = `Backend: ${API_BASE_URL}`;
+  const dev = hasRole(user.role, 'developer');
+  $('navEmployees').classList.toggle('hidden', !dev);
+  if (!dev && state.currentView === 'employees') state.currentView = 'dashboard';
   $('loginScreen').classList.add('hidden');
   $('adminApp').classList.remove('hidden');
   switchView(state.currentView);

@@ -166,5 +166,19 @@ export const adminApi = {
 
   // Customers & Logs
   getCustomers: () => request('/api/admin/customers'),
-  getAuditLogs: () => request('/api/admin/audit-logs')
+  getAuditLogs: () => request('/api/admin/audit-logs'),
+
+  // Employees & Roles (developer only)
+  getUsers: () => request('/api/admin/users'),
+  createUser: (payload) => request('/api/admin/users', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  }),
+  updateUser: (id, payload) => request(`/api/admin/users/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload)
+  }),
+  deleteUser: (id) => request(`/api/admin/users/${id}`, {
+    method: 'DELETE'
+  })
 };
