@@ -7,10 +7,10 @@ const STAGE_VIEW_W = 2.10;
 const STAGE_VIEW_H = STAGE_VIEW_W / STAGE_ASPECT;
 
 export async function initDesignViewer(container, frontUrl, backUrl) {
-  const THREE = await import('./vendor/three/three.module.min.js');
-  const { OrbitControls } = await import('./vendor/three/addons/controls/OrbitControls.js');
-  const { GLTFLoader } = await import('./vendor/three/addons/loaders/GLTFLoader.js');
-  const { DecalGeometry } = await import('./vendor/three/addons/geometries/DecalGeometry.js');
+  const THREE = await import('three');
+  const { OrbitControls } = await import('three/addons/controls/OrbitControls.js');
+  const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
+  const { DecalGeometry } = await import('three/addons/geometries/DecalGeometry.js');
 
   container.innerHTML = '';
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
