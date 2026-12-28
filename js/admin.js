@@ -343,6 +343,8 @@ function openProductModal(prod) {
   const colorsStr = (prod?.colors || [{ name: 'Obsidian Black', hex: '#111111' }])
     .map(c => `${c.name}:${c.hex}`).join(', ');
   const imgUrl = prod?.image_url || '/uploads/q7-brothers.png';
+  let galleryImages = (Array.isArray(prod?.gallery) && prod.gallery.length ? prod.gallery : [imgUrl]).filter(Boolean);
+  if (galleryImages.length === 0) galleryImages = [imgUrl];
 
   openModal(`
     <h3>${isEdit ? 'Edit Product' : 'Add New Product'}</h3>
@@ -424,12 +426,15 @@ function openProductModal(prod) {
       </div>
 
       <div class="form-group">
-        <label>Product Image (Upload to Backend DB Storage or paste URL)</label>
-        <div class="upload-box">
-          <img id="pfPreview" src="${esc(mediaUrl(imgUrl))}" class="upload-preview" alt="Preview" />
+        <label>Product Images (first image is the main image, others are sub images)</label>
+        <div id="pfGallery" class="pf-gallery"></div>
+        <div class="upload-box" style="margin-top:10px">
           <div style="flex:1;display:flex;flex-direction:column;gap:8px">
-            <input type="text" id="pfImageUrl" value="${esc(imgUrl)}" placeholder="/uploads/... or https://..." />
-            <input type="file" id="pfFileInput" accept="image/png,image/jpeg,image/webp,image/gif" />
+            <input type="file" id="pfFileInput" accept="image/png,image/jpeg,image/webp,image/gif" multiple />
+            <div style="display:flex;gap:8px">
+              <input type="text" id="pfImageUrl" placeholder="/uploads/... or https://... (adds an image)" style="flex:1" />
+              <button type="button" class="btn-outline btn-sm" id="pfAddUrl">Add Image</button>
+            </div>
           </div>
         </div>
       </div>
@@ -447,21 +452,57 @@ function openProductModal(prod) {
   `);
 
   $('pfCancel').addEventListener('click', closeModal);
-  $('pfImageUrl').addEventListener('input', () => {
-    $('pfPreview').src = mediaUrl($('pfImageUrl').value.trim());
+
+  function renderProductGallery() {
+    const box = $('pfGallery');
+    if (!box) return;
+    box.innerHTML = galleryImages.map((url, i) => `
+      <div class="pf-gallery-item">
+        <img src="${esc(mediaUrl(url))}" alt="Product image ${i + 1}" />
+        ${i === 0
+          ? '<span class="pf-gallery-main">Main</span>'
+          : `<button type="button" class="btn-outline btn-sm" data-gallery-main="${i}">Set Main</button>`}
+        <button type="button" class="btn-outline btn-sm" data-gallery-remove="${i}" ${galleryImages.length <= 1 ? 'disabled' : ''}>Remove</button>
+      </div>
+    `).join('');
+    box.querySelectorAll('[data-gallery-main]').forEach(btn => btn.addEventListener('click', () => {
+      const [picked] = galleryImages.splice(Number(btn.dataset.galleryMain), 1);
+      galleryImages.unshift(picked);
+      renderProductGallery();
+    }));
+    box.querySelectorAll('[data-gallery-remove]').forEach(btn => btn.addEventListener('click', () => {
+      galleryImages.splice(Number(btn.dataset.galleryRemove), 1);
+      renderProductGallery();
+    }));
+  }
+  renderProductGallery();
+
+  $('pfAddUrl').addEventListener('click', () => {
+    const url = $('pfImageUrl').value.trim();
+    if (!url) return;
+    galleryImages.push(url);
+    $('pfImageUrl').value = '';
+    renderProductGallery();
   });
 
   $('pfFileInput').addEventListener('change', async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const dataUrl = await readFileAsDataUrl(file);
-      const res = await adminApi.uploadImage(dataUrl);
-      $('pfImageUrl').value = res.url;
-      $('pfPreview').src = mediaUrl(res.url);
-      toast('Image uploaded to backend storage!', 'success');
-    } catch (err) {
-      toast(err.message, 'error');
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+    let uploaded = 0;
+    for (const file of files) {
+      try {
+        const dataUrl = await readFileAsDataUrl(file);
+        const res = await adminApi.uploadImage(dataUrl);
+        galleryImages.push(res.url);
+        uploaded += 1;
+        renderProductGallery();
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    }
+    e.target.value = '';
+    if (uploaded > 0) {
+      toast(`${uploaded} image${uploaded > 1 ? 's' : ''} uploaded to backend storage!`, 'success');
     }
   });
 
@@ -487,7 +528,8 @@ function openProductModal(prod) {
       sizes,
       colors,
       description: $('pfDesc').value.trim(),
-      image_url: $('pfImageUrl').value.trim(),
+      image_url: galleryImages[0],
+      gallery: galleryImages,
       active: $('pfActive').checked,
       featured: $('pfFeatured').checked
     };
