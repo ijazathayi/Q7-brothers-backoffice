@@ -902,10 +902,22 @@ async function renderOrders(area) {
       return `<div class="order-thumbs">${imgs}${more}</div>`;
     };
 
-    const statusSelectHtml = (o) => `
-      <select class="inline-input" style="width:128px" data-order-status="${o.id}">
-        ${statuses.map(s => `<option value="${s}" ${o.status === s ? 'selected' : ''}>${s.toUpperCase()}</option>`).join('')}
-      </select>`;
+    const NEXT_STEP = {
+      pending: { next: 'confirmed', label: 'Confirm Order' },
+      confirmed: { next: 'packed', label: 'Mark Packed' },
+      packed: { next: 'shipped', label: 'Mark Shipped' },
+      shipped: { next: 'delivered', label: 'Mark Delivered' }
+    };
+    const statusPillHtml = (o) => `<span class="pill ${statusPillClass(o.status)}">${esc(o.status)}</span>`;
+    const orderActionButtons = (o) => {
+      const step = NEXT_STEP[o.status];
+      const canCancel = ['pending', 'confirmed', 'packed'].includes(o.status);
+      return `
+        ${step ? `<button class="btn-gold btn-sm" data-order-action="${o.id}" data-next-status="${step.next}">${step.label}</button>` : ''}
+        ${canCancel ? `<button class="btn-outline btn-sm" data-order-action="${o.id}" data-next-status="cancelled">Cancel</button>` : ''}
+        ${!step && !canCancel ? '<span style="font-size:11px;color:var(--muted)">No more changes</span>' : ''}
+      `;
+    };
 
     const detailsBtn = (o) => `<button class="btn-outline btn-sm" data-view-order="${o.id}">Details</button>`;
 
@@ -926,8 +938,8 @@ async function renderOrders(area) {
           <td><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">${orderThumbs(o)}<span style="font-size:12px;color:var(--muted)">${o.items.length} item(s)</span></div></td>
           <td><strong>${money(o.total)}</strong></td>
           <td>${esc(o.payment_method)}</td>
-          <td>${statusSelectHtml(o)}</td>
-          <td>${detailsBtn(o)}</td>
+          <td>${statusPillHtml(o)}</td>
+          <td><div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">${orderActionButtons(o)}${detailsBtn(o)}</div></td>
         </tr>
       `).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--muted)">No matching orders.</td></tr>';
     } else if (mode === 'grid') {
@@ -943,8 +955,8 @@ async function renderOrders(area) {
               <div style="font-size:13px;margin-bottom:4px;margin-top:8px"><strong>${esc(o.customer_name)}</strong></div>
               <div style="font-size:11.5px;color:var(--muted);margin-bottom:8px">${esc(o.email)}</div>
               <div style="font-size:12px;margin-bottom:6px">${o.items.length} item(s) • ${money(o.total)}</div>
-              <div style="margin-bottom:8px">${statusSelectHtml(o)}</div>
-              ${detailsBtn(o)}
+              <div style="margin-bottom:8px">${statusPillHtml(o)}</div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">${orderActionButtons(o)}${detailsBtn(o)}</div>
             </div>
           `).join('') || '<p style="color:var(--muted)">No matching orders.</p>'}
         </div>
@@ -964,25 +976,29 @@ async function renderOrders(area) {
               </div>
               <div style="font-size:13px;margin-bottom:4px"><strong>${esc(o.customer_name)}</strong></div>
               <div style="font-size:12px;margin-bottom:6px">${o.items.length} item(s) • ${money(o.total)} • ${esc(o.payment_method)}</div>
-              <div style="margin-bottom:8px">${statusSelectHtml(o)}</div>
-              ${detailsBtn(o)}
+              <div style="margin-bottom:8px">${statusPillHtml(o)}</div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">${orderActionButtons(o)}${detailsBtn(o)}</div>
             </div>
           `).join('') || '<p style="color:var(--muted)">No matching orders.</p>'}
         </div>
       `;
     }
 
-    container.querySelectorAll('[data-order-status]').forEach(sel => {
-      sel.addEventListener('change', async () => {
+    container.querySelectorAll('[data-order-action]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const orderId = Number(btn.dataset.orderAction);
+        const next = btn.dataset.nextStatus;
+        if (next === 'cancelled' && !confirm('Cancel this order? This is final. The stock will be returned.')) return;
+        btn.disabled = true;
         try {
-          const orderId = Number(sel.dataset.orderStatus);
-          await adminApi.updateOrderStatus(orderId, sel.value);
+          await adminApi.updateOrderStatus(orderId, next);
           const item = state.orders.find(x => x.id === orderId);
-          if (item) item.status = sel.value;
-          toast(`Order status updated to ${sel.value.toUpperCase()}`, 'success');
+          if (item) item.status = next;
+          toast(`Order moved to ${next.toUpperCase()}`, 'success');
           renderTabs();
           paint();
         } catch (err) {
+          btn.disabled = false;
           toast(err.message, 'error');
         }
       });
