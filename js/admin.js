@@ -425,44 +425,44 @@ function openProductModal(prod) {
 
       <div class="form-grid-2">
         <div class="form-group">
-          <label>Material</label>
-          <select id="pfMaterial">
-            ${materialOptions.map(m => `<option value="${esc(m)}" ${m === matVal ? 'selected' : ''}>${esc(m)}</option>`).join('')}
-            <option value="__new">+ Add new material...</option>
-          </select>
-          <input type="text" id="pfMaterialNew" class="hidden" style="margin-top:8px" placeholder="Type new material name" />
+          <label>Material (pick from the list or type a new one)</label>
+          <input type="text" id="pfMaterial" list="pfMaterialList" value="${esc(matVal)}" placeholder="Type or pick a material" autocomplete="off" required />
+          <datalist id="pfMaterialList">
+            ${materialOptions.map(m => `<option value="${esc(m)}"></option>`).join('')}
+          </datalist>
         </div>
         <div class="form-group">
-          <label>Fit</label>
-          <select id="pfFit">
-            ${fitOptions.map(f => `<option value="${esc(f)}" ${f === fitVal ? 'selected' : ''}>${esc(f)}</option>`).join('')}
-            <option value="__new">+ Add new fit...</option>
-          </select>
-          <input type="text" id="pfFitNew" class="hidden" style="margin-top:8px" placeholder="Type new fit name" />
+          <label>Fit (pick from the list or type a new one)</label>
+          <input type="text" id="pfFit" list="pfFitList" value="${esc(fitVal)}" placeholder="Type or pick a fit" autocomplete="off" required />
+          <datalist id="pfFitList">
+            ${fitOptions.map(f => `<option value="${esc(f)}"></option>`).join('')}
+          </datalist>
         </div>
       </div>
 
       <div class="form-group">
-        <label>Sizes (tick all that apply)</label>
+        <label>Sizes (tick all that apply, or type a new size and press Enter)</label>
         <div class="chip-list" id="pfSizes">
           ${sizeOptions.map(s => `<label class="chip-check"><input type="checkbox" value="${esc(s)}" ${selectedSizes.has(s) ? 'checked' : ''} /><span>${esc(s)}</span></label>`).join('')}
         </div>
-        <div style="display:flex;gap:8px;margin-top:8px">
-          <input type="text" id="pfNewSize" placeholder="Add new size (e.g. 3XL)" style="flex:1" />
-          <button type="button" class="btn-outline btn-sm" id="pfAddSize">Add Size</button>
-        </div>
+        <input type="text" id="pfNewSize" list="pfSizeList" placeholder="Type a new size (e.g. 3XL)" style="margin-top:8px" autocomplete="off" />
+        <datalist id="pfSizeList">
+          ${sizeOptions.map(s => `<option value="${esc(s)}"></option>`).join('')}
+        </datalist>
       </div>
 
       <div class="form-group">
-        <label>Colors (tick all that apply)</label>
+        <label>Colors (tick all that apply, or type a new color name and press Enter)</label>
         <div class="chip-list" id="pfColors">
           ${colorOptions.map(c => `<label class="chip-check"><input type="checkbox" value="${esc(c.name)}|${esc(c.hex)}" ${selectedColors.has(`${c.name}|${c.hex}`) ? 'checked' : ''} /><span class="color-dot" style="background:${esc(c.hex)}"></span><span>${esc(c.name)}</span></label>`).join('')}
         </div>
         <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
-          <input type="text" id="pfNewColorName" placeholder="Add new color name" style="flex:1;min-width:140px" />
-          <input type="color" id="pfNewColorHex" value="#111111" title="Pick color" style="width:48px;height:40px;padding:2px" />
-          <button type="button" class="btn-outline btn-sm" id="pfAddColor">Add Color</button>
+          <input type="text" id="pfNewColorName" list="pfColorList" placeholder="Type a new color name (e.g. Navy Blue)" style="flex:1;min-width:140px" autocomplete="off" />
+          <input type="color" id="pfNewColorHex" value="#111111" title="Pick the color" style="width:48px;height:40px;padding:2px" />
         </div>
+        <datalist id="pfColorList">
+          ${colorOptions.map(c => `<option value="${esc(c.name)}"></option>`).join('')}
+        </datalist>
       </div>
 
       <div class="form-group">
@@ -504,18 +504,9 @@ function openProductModal(prod) {
     if (pos !== null) e.target.setSelectionRange(pos, pos);
   });
 
-  const bindNewSelect = (selId, inputId) => {
-    const sel = $(selId);
-    const inp = $(inputId);
-    const toggle = () => inp.classList.toggle('hidden', sel.value !== '__new');
-    sel.addEventListener('change', () => { toggle(); if (sel.value === '__new') inp.focus(); });
-    toggle();
-  };
-  bindNewSelect('pfMaterial', 'pfMaterialNew');
-  bindNewSelect('pfFit', 'pfFitNew');
-
-  $('pfAddSize').addEventListener('click', () => {
-    const val = $('pfNewSize').value.trim().toUpperCase();
+  const addSizeChip = () => {
+    const input = $('pfNewSize');
+    const val = input.value.trim().toUpperCase();
     if (!val) return;
     const box = $('pfSizes');
     const existing = [...box.querySelectorAll('input[type="checkbox"]')].find(c => c.value === val);
@@ -527,26 +518,38 @@ function openProductModal(prod) {
       label.innerHTML = `<input type="checkbox" value="${esc(val)}" checked /><span>${esc(val)}</span>`;
       box.appendChild(label);
     }
-    $('pfNewSize').value = '';
+    input.value = '';
+  };
+  $('pfNewSize').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); addSizeChip(); }
   });
+  $('pfNewSize').addEventListener('change', addSizeChip);
 
-  $('pfAddColor').addEventListener('click', () => {
-    const name = $('pfNewColorName').value.trim();
+  const addColorChip = () => {
+    const nameInput = $('pfNewColorName');
+    const name = nameInput.value.trim();
     const hex = $('pfNewColorHex').value || '#111111';
     if (!name) return;
     const val = `${name}|${hex}`;
     const box = $('pfColors');
-    const existing = [...box.querySelectorAll('input[type="checkbox"]')].find(c => c.value === val);
+    const existing = [...box.querySelectorAll('input[type="checkbox"]')].find(c => c.value.toLowerCase() === val.toLowerCase());
+    const sameName = [...box.querySelectorAll('input[type="checkbox"]')].find(c => c.value.split('|')[0].toLowerCase() === name.toLowerCase());
     if (existing) {
       existing.checked = true;
+    } else if (sameName) {
+      sameName.checked = true;
     } else {
       const label = document.createElement('label');
       label.className = 'chip-check';
       label.innerHTML = `<input type="checkbox" value="${esc(val)}" checked /><span class="color-dot" style="background:${esc(hex)}"></span><span>${esc(name)}</span>`;
       box.appendChild(label);
     }
-    $('pfNewColorName').value = '';
+    nameInput.value = '';
+  };
+  $('pfNewColorName').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); addColorChip(); }
   });
+  $('pfNewColorName').addEventListener('change', addColorChip);
 
   function renderProductGallery() {
     const box = $('pfGallery');
@@ -612,12 +615,12 @@ function openProductModal(prod) {
       const [name, hex] = c.value.split('|');
       return { name: (name || 'Black').trim(), hex: (hex || '#111111').trim() };
     }).filter(c => c.name);
-    const materialSel = $('pfMaterial').value;
-    const material = materialSel === '__new' ? $('pfMaterialNew').value.trim() : materialSel;
-    const fitSel = $('pfFit').value;
-    const fit = fitSel === '__new' ? $('pfFitNew').value.trim() : fitSel;
-    if (!material) { toast('Type the new material name', 'error'); return; }
-    if (!fit) { toast('Type the new fit name', 'error'); return; }
+    const typedMaterial = $('pfMaterial').value.trim();
+    const material = materialOptions.find(m => m.toLowerCase() === typedMaterial.toLowerCase()) || typedMaterial;
+    const typedFit = $('pfFit').value.trim();
+    const fit = fitOptions.find(f => f.toLowerCase() === typedFit.toLowerCase()) || typedFit;
+    if (!material) { toast('Type or pick a material', 'error'); return; }
+    if (!fit) { toast('Type or pick a fit', 'error'); return; }
 
     const payload = {
       name: $('pfName').value.trim(),
