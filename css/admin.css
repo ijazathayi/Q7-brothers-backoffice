@@ -543,6 +543,30 @@ table.data-table {
 }
 .status-tab.active .count { background: rgba(0, 0, 0, 0.2); }
 
+.chip-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+}
+.chip-check input { accent-color: var(--gold); margin: 0; }
+.chip-check:has(input:checked) { border-color: var(--gold); background: rgba(232, 184, 56, 0.12); }
+.color-dot {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+}
+
 .order-thumbs { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .order-thumbs img {
   width: 42px;

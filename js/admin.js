@@ -339,9 +339,35 @@ async function renderProducts(area) {
 
 function openProductModal(prod) {
   const isEdit = Boolean(prod);
-  const sizesStr = (prod?.sizes || ['S', 'M', 'L', 'XL', 'XXL']).join(', ');
-  const colorsStr = (prod?.colors || [{ name: 'Obsidian Black', hex: '#111111' }])
-    .map(c => `${c.name}:${c.hex}`).join(', ');
+  const uniq = (arr) => [...new Set(arr.map(v => String(v || '').trim()).filter(Boolean))];
+  const DEFAULT_MATERIALS = ['100% Combed Bio-Washed Cotton (240 GSM)', '100% Combed Cotton', 'Cotton Blend', 'Polyester'];
+  const DEFAULT_FITS = ['Regular Fit', 'Oversized Fit', 'Slim Fit', 'Relaxed Fit'];
+  const DEFAULT_SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL'];
+  const DEFAULT_COLORS = [{ name: 'Obsidian Black', hex: '#111111' }];
+  const materialOptions = uniq([
+    ...(prod?.material ? [prod.material] : []),
+    ...state.products.map(p => p.material),
+    ...DEFAULT_MATERIALS
+  ]);
+  const fitOptions = uniq([
+    ...(prod?.fit ? [prod.fit] : []),
+    ...state.products.map(p => p.fit),
+    ...DEFAULT_FITS
+  ]);
+  const sizeOptions = uniq([
+    ...DEFAULT_SIZES,
+    ...state.products.flatMap(p => (Array.isArray(p.sizes) ? p.sizes : [])),
+    ...(prod?.sizes || [])
+  ]).map(s => s.toUpperCase());
+  const colorMap = new Map();
+  for (const c of [...DEFAULT_COLORS, ...state.products.flatMap(p => (Array.isArray(p.colors) ? p.colors : [])), ...(prod?.colors || [])]) {
+    if (c && c.name) colorMap.set(`${c.name}|${c.hex || '#111111'}`, { name: c.name, hex: c.hex || '#111111' });
+  }
+  const colorOptions = [...colorMap.values()];
+  const matVal = prod?.material || materialOptions[0] || '';
+  const fitVal = prod?.fit || fitOptions[0] || '';
+  const selectedSizes = new Set((prod?.sizes || ['S', 'M', 'L', 'XL', 'XXL']).map(s => String(s).toUpperCase()));
+  const selectedColors = new Set((prod?.colors || DEFAULT_COLORS).map(c => `${c.name}|${c.hex || '#111111'}`));
   const imgUrl = prod?.image_url || '';
   const galleryImages = (Array.isArray(prod?.gallery) && prod.gallery.length ? prod.gallery : [imgUrl]).filter(Boolean);
 
@@ -355,7 +381,7 @@ function openProductModal(prod) {
         </div>
         <div class="form-group">
           <label>SKU *</label>
-          <input type="text" id="pfSku" value="${esc(prod?.sku || '')}" placeholder="Q7-TS-101" required />
+          <input type="text" id="pfSku" value="${esc(prod?.sku || '')}" placeholder="Q7-TS-101" style="text-transform:uppercase" required />
         </div>
       </div>
 
@@ -400,22 +426,42 @@ function openProductModal(prod) {
       <div class="form-grid-2">
         <div class="form-group">
           <label>Material</label>
-          <input type="text" id="pfMaterial" value="${esc(prod?.material || '100% Combed Bio-Washed Cotton (240 GSM)')}" />
+          <select id="pfMaterial">
+            ${materialOptions.map(m => `<option value="${esc(m)}" ${m === matVal ? 'selected' : ''}>${esc(m)}</option>`).join('')}
+            <option value="__new">+ Add new material...</option>
+          </select>
+          <input type="text" id="pfMaterialNew" class="hidden" style="margin-top:8px" placeholder="Type new material name" />
         </div>
         <div class="form-group">
           <label>Fit</label>
-          <input type="text" id="pfFit" value="${esc(prod?.fit || 'Regular Fit')}" />
+          <select id="pfFit">
+            ${fitOptions.map(f => `<option value="${esc(f)}" ${f === fitVal ? 'selected' : ''}>${esc(f)}</option>`).join('')}
+            <option value="__new">+ Add new fit...</option>
+          </select>
+          <input type="text" id="pfFitNew" class="hidden" style="margin-top:8px" placeholder="Type new fit name" />
         </div>
       </div>
 
-      <div class="form-grid-2">
-        <div class="form-group">
-          <label>Sizes (comma-separated)</label>
-          <input type="text" id="pfSizes" value="${esc(sizesStr)}" placeholder="S, M, L, XL, XXL" />
+      <div class="form-group">
+        <label>Sizes (tick all that apply)</label>
+        <div class="chip-list" id="pfSizes">
+          ${sizeOptions.map(s => `<label class="chip-check"><input type="checkbox" value="${esc(s)}" ${selectedSizes.has(s) ? 'checked' : ''} /><span>${esc(s)}</span></label>`).join('')}
         </div>
-        <div class="form-group">
-          <label>Colors (Name:#hex, comma-separated)</label>
-          <input type="text" id="pfColors" value="${esc(colorsStr)}" placeholder="Obsidian Black:#111111" />
+        <div style="display:flex;gap:8px;margin-top:8px">
+          <input type="text" id="pfNewSize" placeholder="Add new size (e.g. 3XL)" style="flex:1" />
+          <button type="button" class="btn-outline btn-sm" id="pfAddSize">Add Size</button>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label>Colors (tick all that apply)</label>
+        <div class="chip-list" id="pfColors">
+          ${colorOptions.map(c => `<label class="chip-check"><input type="checkbox" value="${esc(c.name)}|${esc(c.hex)}" ${selectedColors.has(`${c.name}|${c.hex}`) ? 'checked' : ''} /><span class="color-dot" style="background:${esc(c.hex)}"></span><span>${esc(c.name)}</span></label>`).join('')}
+        </div>
+        <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
+          <input type="text" id="pfNewColorName" placeholder="Add new color name" style="flex:1;min-width:140px" />
+          <input type="color" id="pfNewColorHex" value="#111111" title="Pick color" style="width:48px;height:40px;padding:2px" />
+          <button type="button" class="btn-outline btn-sm" id="pfAddColor">Add Color</button>
         </div>
       </div>
 
@@ -451,6 +497,56 @@ function openProductModal(prod) {
   `);
 
   $('pfCancel').addEventListener('click', closeModal);
+
+  $('pfSku').addEventListener('input', (e) => {
+    const pos = e.target.selectionStart;
+    e.target.value = e.target.value.toUpperCase();
+    if (pos !== null) e.target.setSelectionRange(pos, pos);
+  });
+
+  const bindNewSelect = (selId, inputId) => {
+    const sel = $(selId);
+    const inp = $(inputId);
+    const toggle = () => inp.classList.toggle('hidden', sel.value !== '__new');
+    sel.addEventListener('change', () => { toggle(); if (sel.value === '__new') inp.focus(); });
+    toggle();
+  };
+  bindNewSelect('pfMaterial', 'pfMaterialNew');
+  bindNewSelect('pfFit', 'pfFitNew');
+
+  $('pfAddSize').addEventListener('click', () => {
+    const val = $('pfNewSize').value.trim().toUpperCase();
+    if (!val) return;
+    const box = $('pfSizes');
+    const existing = [...box.querySelectorAll('input[type="checkbox"]')].find(c => c.value === val);
+    if (existing) {
+      existing.checked = true;
+    } else {
+      const label = document.createElement('label');
+      label.className = 'chip-check';
+      label.innerHTML = `<input type="checkbox" value="${esc(val)}" checked /><span>${esc(val)}</span>`;
+      box.appendChild(label);
+    }
+    $('pfNewSize').value = '';
+  });
+
+  $('pfAddColor').addEventListener('click', () => {
+    const name = $('pfNewColorName').value.trim();
+    const hex = $('pfNewColorHex').value || '#111111';
+    if (!name) return;
+    const val = `${name}|${hex}`;
+    const box = $('pfColors');
+    const existing = [...box.querySelectorAll('input[type="checkbox"]')].find(c => c.value === val);
+    if (existing) {
+      existing.checked = true;
+    } else {
+      const label = document.createElement('label');
+      label.className = 'chip-check';
+      label.innerHTML = `<input type="checkbox" value="${esc(val)}" checked /><span class="color-dot" style="background:${esc(hex)}"></span><span>${esc(name)}</span>`;
+      box.appendChild(label);
+    }
+    $('pfNewColorName').value = '';
+  });
 
   function renderProductGallery() {
     const box = $('pfGallery');
@@ -511,11 +607,17 @@ function openProductModal(prod) {
 
   $('productForm').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const sizes = $('pfSizes').value.split(',').map(s => s.trim().toUpperCase()).filter(Boolean);
-    const colors = $('pfColors').value.split(',').map(pair => {
-      const [name, hex] = pair.split(':').map(x => x.trim());
-      return { name: name || 'Black', hex: hex || '#111111' };
+    const sizes = [...$('pfSizes').querySelectorAll('input[type="checkbox"]:checked')].map(c => c.value.toUpperCase());
+    const colors = [...$('pfColors').querySelectorAll('input[type="checkbox"]:checked')].map(c => {
+      const [name, hex] = c.value.split('|');
+      return { name: (name || 'Black').trim(), hex: (hex || '#111111').trim() };
     }).filter(c => c.name);
+    const materialSel = $('pfMaterial').value;
+    const material = materialSel === '__new' ? $('pfMaterialNew').value.trim() : materialSel;
+    const fitSel = $('pfFit').value;
+    const fit = fitSel === '__new' ? $('pfFitNew').value.trim() : fitSel;
+    if (!material) { toast('Type the new material name', 'error'); return; }
+    if (!fit) { toast('Type the new fit name', 'error'); return; }
 
     const payload = {
       name: $('pfName').value.trim(),
@@ -526,8 +628,8 @@ function openProductModal(prod) {
       stock_qty: Number($('pfStock').value),
       low_stock_threshold: Number($('pfLowStock').value),
       badge: $('pfBadge').value,
-      material: $('pfMaterial').value.trim(),
-      fit: $('pfFit').value.trim(),
+      material,
+      fit,
       sizes,
       colors,
       description: $('pfDesc').value.trim(),
