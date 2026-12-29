@@ -342,9 +342,8 @@ function openProductModal(prod) {
   const sizesStr = (prod?.sizes || ['S', 'M', 'L', 'XL', 'XXL']).join(', ');
   const colorsStr = (prod?.colors || [{ name: 'Obsidian Black', hex: '#111111' }])
     .map(c => `${c.name}:${c.hex}`).join(', ');
-  const imgUrl = prod?.image_url || '/uploads/q7-brothers.png';
-  let galleryImages = (Array.isArray(prod?.gallery) && prod.gallery.length ? prod.gallery : [imgUrl]).filter(Boolean);
-  if (galleryImages.length === 0) galleryImages = [imgUrl];
+  const imgUrl = prod?.image_url || '';
+  const galleryImages = (Array.isArray(prod?.gallery) && prod.gallery.length ? prod.gallery : [imgUrl]).filter(Boolean);
 
   openModal(`
     <h3>${isEdit ? 'Edit Product' : 'Add New Product'}</h3>
@@ -456,13 +455,17 @@ function openProductModal(prod) {
   function renderProductGallery() {
     const box = $('pfGallery');
     if (!box) return;
+    if (galleryImages.length === 0) {
+      box.innerHTML = '<div style="padding:14px;text-align:center;color:var(--muted);border:1px dashed var(--border);border-radius:8px">No images yet. Upload a product image below.</div>';
+      return;
+    }
     box.innerHTML = galleryImages.map((url, i) => `
       <div class="pf-gallery-item">
         <img src="${esc(mediaUrl(url))}" alt="Product image ${i + 1}" />
         ${i === 0
           ? '<span class="pf-gallery-main">Main</span>'
           : `<button type="button" class="btn-outline btn-sm" data-gallery-main="${i}">Set Main</button>`}
-        <button type="button" class="btn-outline btn-sm" data-gallery-remove="${i}" ${galleryImages.length <= 1 ? 'disabled' : ''}>Remove</button>
+        <button type="button" class="btn-outline btn-sm" data-gallery-remove="${i}">Remove</button>
       </div>
     `).join('');
     box.querySelectorAll('[data-gallery-main]').forEach(btn => btn.addEventListener('click', () => {
@@ -528,7 +531,7 @@ function openProductModal(prod) {
       sizes,
       colors,
       description: $('pfDesc').value.trim(),
-      image_url: galleryImages[0],
+      image_url: galleryImages[0] || '',
       gallery: galleryImages,
       active: $('pfActive').checked,
       featured: $('pfFeatured').checked
