@@ -32,6 +32,11 @@ body {
 button, input, select, textarea { font-family: inherit; color: inherit; }
 img { max-width: 100%; display: block; }
 
+/* Hide the up/down spinner arrows on number inputs (price, stock, quantity). */
+input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
+input[type="number"]::-webkit-outer-spin-button,
+input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+
 /* Login Screen */
 .login-screen {
   min-height: 100vh;
@@ -227,7 +232,7 @@ img { max-width: 100%; display: block; }
   font-weight: 600;
   cursor: pointer;
   text-align: left;
-  transition: all 0.18s;
+  transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease;
 }
 
 .nav-item:hover {
@@ -367,9 +372,10 @@ img { max-width: 100%; display: block; }
   border-radius: 10px;
   border: none;
   cursor: pointer;
-  transition: all 0.18s;
+  transition: transform 0.18s ease, filter 0.18s ease;
 }
 .btn-gold:hover { filter: brightness(1.07); transform: translateY(-1px); }
+.btn-gold:active { transform: translateY(0) scale(0.98); }
 
 .btn-outline {
   display: inline-flex;
@@ -384,8 +390,10 @@ img { max-width: 100%; display: block; }
   padding: 9px 15px;
   border-radius: 10px;
   cursor: pointer;
+  transition: background-color 0.18s ease, color 0.18s ease, transform 0.18s ease;
 }
 .btn-outline:hover { background: rgba(232, 184, 56, 0.12); color: var(--gold-bright); }
+.btn-outline:active { transform: scale(0.98); }
 
 .btn-danger {
   background: rgba(239, 68, 68, 0.16);
@@ -1000,6 +1008,56 @@ img.img-error {
   background-color: #141418;
 }
 
+/* Motion: short animations with transform and opacity only. */
+@keyframes q7ViewIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes q7FadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes q7DialogIn {
+  from { opacity: 0; transform: translateY(10px) scale(0.97); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes q7DropIn {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes q7ToastIn {
+  from { opacity: 0; transform: translateX(18px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* Each view fades in when it loads. */
+.content-area > * { animation: q7ViewIn 0.26s ease both; }
+.content-area > *:nth-child(2) { animation-delay: 0.04s; }
+.content-area > *:nth-child(3) { animation-delay: 0.08s; }
+.content-area > *:nth-child(4) { animation-delay: 0.12s; }
+
+/* Modal, combo list and toast. */
+.modal:not(.hidden) { animation: q7FadeIn 0.16s ease; }
+.modal:not(.hidden) .modal-dialog { animation: q7DialogIn 0.2s cubic-bezier(0.22, 1, 0.36, 1); }
+.combo-list { animation: q7DropIn 0.13s ease-out; }
+.toast { animation: q7ToastIn 0.22s ease; }
+
+/* Small hover lift for cards. */
+.kpi-card, .panel-card { transition: transform 0.18s ease, border-color 0.18s ease; }
+.kpi-card:hover, .panel-card:hover { border-color: var(--border-gold); }
+.status-tab { transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease; }
+.data-table tbody tr { transition: background-color 0.14s ease; }
+
 @media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
   img.img-loading { animation: none; }
+}
+
+@keyframes q7Spin {
+  to { transform: rotate(360deg); }
 }

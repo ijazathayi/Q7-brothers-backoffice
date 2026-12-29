@@ -1851,6 +1851,7 @@ async function renderLogs(area) {
 // ==================== AUTH & BOOT ====================
 
 function showLogin() {
+  $('loadingScreen')?.classList.add('hidden');
   $('loginScreen').classList.remove('hidden');
   $('adminApp').classList.add('hidden');
 }
@@ -1863,6 +1864,7 @@ function showApp(user) {
   const dev = hasRole(user.role, 'developer');
   $('navEmployees').classList.toggle('hidden', !dev);
   if (!dev && state.currentView === 'employees') state.currentView = 'dashboard';
+  $('loadingScreen')?.classList.add('hidden');
   $('loginScreen').classList.add('hidden');
   $('adminApp').classList.remove('hidden');
   switchView(state.currentView);
@@ -1994,6 +1996,9 @@ async function init() {
     showLogin();
     return;
   }
+  // Hide the sign-in form while we verify the saved session, so it does not flash.
+  $('loginScreen').classList.add('hidden');
+  $('loadingScreen')?.classList.remove('hidden');
   try {
     const { user } = await adminApi.me();
     const roles = String(user.role || '').split(',').map(r => r.trim());
