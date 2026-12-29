@@ -340,30 +340,29 @@ async function renderProducts(area) {
 function openProductModal(prod) {
   const isEdit = Boolean(prod);
   const uniq = (arr) => [...new Set(arr.map(v => String(v || '').trim()).filter(Boolean))];
-  const DEFAULT_MATERIALS = ['100% Combed Bio-Washed Cotton (240 GSM)', '100% Combed Cotton', 'Cotton Blend', 'Polyester'];
-  const DEFAULT_FITS = ['Regular Fit', 'Oversized Fit', 'Slim Fit', 'Relaxed Fit'];
-  const DEFAULT_SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL'];
-  const DEFAULT_COLORS = [{ name: 'Obsidian Black', hex: '#111111' }];
+  // Options come from values already saved on products. A value you add is shown next time.
   const materialOptions = uniq([
     ...(prod?.material ? [prod.material] : []),
-    ...state.products.map(p => p.material),
-    ...DEFAULT_MATERIALS
+    ...state.products.map(p => p.material)
   ]);
+  if (!materialOptions.length) materialOptions.push('100% Combed Bio-Washed Cotton (240 GSM)');
   const fitOptions = uniq([
     ...(prod?.fit ? [prod.fit] : []),
-    ...state.products.map(p => p.fit),
-    ...DEFAULT_FITS
+    ...state.products.map(p => p.fit)
   ]);
+  if (!fitOptions.length) fitOptions.push('Regular Fit');
   const sizeOptions = uniq([
-    ...DEFAULT_SIZES,
     ...state.products.flatMap(p => (Array.isArray(p.sizes) ? p.sizes : [])),
     ...(prod?.sizes || [])
   ]).map(s => s.toUpperCase());
+  if (!sizeOptions.length) sizeOptions.push('S', 'M', 'L', 'XL', 'XXL');
   const colorMap = new Map();
-  for (const c of [...DEFAULT_COLORS, ...state.products.flatMap(p => (Array.isArray(p.colors) ? p.colors : [])), ...(prod?.colors || [])]) {
+  for (const c of [...state.products.flatMap(p => (Array.isArray(p.colors) ? p.colors : [])), ...(prod?.colors || [])]) {
     if (c && c.name) colorMap.set(`${c.name}|${c.hex || '#111111'}`, { name: c.name, hex: c.hex || '#111111' });
   }
+  if (!colorMap.size) colorMap.set('Obsidian Black|#111111', { name: 'Obsidian Black', hex: '#111111' });
   const colorOptions = [...colorMap.values()];
+  const DEFAULT_COLORS = colorOptions;
   const matVal = prod?.material || materialOptions[0] || '';
   const fitVal = prod?.fit || fitOptions[0] || '';
   const selectedSizes = new Set((prod?.sizes || ['S', 'M', 'L', 'XL', 'XXL']).map(s => String(s).toUpperCase()));
@@ -425,18 +424,18 @@ function openProductModal(prod) {
 
       <div class="form-grid-2">
         <div class="form-group">
-          <label>Material (pick from the list or type a new one)</label>
-          <input type="text" id="pfMaterial" list="pfMaterialList" value="${esc(matVal)}" placeholder="Type or pick a material" autocomplete="off" required />
-          <datalist id="pfMaterialList">
-            ${materialOptions.map(m => `<option value="${esc(m)}"></option>`).join('')}
-          </datalist>
+          <label>Material</label>
+          <select id="pfMaterial">
+            ${materialOptions.map(m => `<option value="${esc(m)}" ${m === matVal ? 'selected' : ''}>${esc(m)}</option>`).join('')}
+          </select>
+          <input type="text" id="pfMaterialNew" placeholder="Or type a new material and press Enter" style="margin-top:8px" autocomplete="off" />
         </div>
         <div class="form-group">
-          <label>Fit (pick from the list or type a new one)</label>
-          <input type="text" id="pfFit" list="pfFitList" value="${esc(fitVal)}" placeholder="Type or pick a fit" autocomplete="off" required />
-          <datalist id="pfFitList">
-            ${fitOptions.map(f => `<option value="${esc(f)}"></option>`).join('')}
-          </datalist>
+          <label>Fit</label>
+          <select id="pfFit">
+            ${fitOptions.map(f => `<option value="${esc(f)}" ${f === fitVal ? 'selected' : ''}>${esc(f)}</option>`).join('')}
+          </select>
+          <input type="text" id="pfFitNew" placeholder="Or type a new fit and press Enter" style="margin-top:8px" autocomplete="off" />
         </div>
       </div>
 
@@ -503,6 +502,34 @@ function openProductModal(prod) {
     e.target.value = e.target.value.toUpperCase();
     if (pos !== null) e.target.setSelectionRange(pos, pos);
   });
+
+  // Type a new value in the box under the dropdown. Enter or Save adds it to the dropdown.
+  const bindAddOption = (selId, inputId) => {
+    const sel = $(selId);
+    const input = $(inputId);
+    const add = () => {
+      const val = input.value.trim();
+      if (!val) return;
+      const existing = [...sel.options].find(o => o.value.toLowerCase() === val.toLowerCase());
+      if (existing) {
+        sel.value = existing.value;
+      } else {
+        const opt = document.createElement('option');
+        opt.value = val;
+        opt.textContent = val;
+        sel.appendChild(opt);
+        sel.value = val;
+      }
+      input.value = '';
+    };
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); add(); }
+    });
+    input.addEventListener('change', add);
+    return add;
+  };
+  const addMaterialOption = bindAddOption('pfMaterial', 'pfMaterialNew');
+  const addFitOption = bindAddOption('pfFit', 'pfFitNew');
 
   const addSizeChip = () => {
     const input = $('pfNewSize');
@@ -615,12 +642,12 @@ function openProductModal(prod) {
       const [name, hex] = c.value.split('|');
       return { name: (name || 'Black').trim(), hex: (hex || '#111111').trim() };
     }).filter(c => c.name);
-    const typedMaterial = $('pfMaterial').value.trim();
-    const material = materialOptions.find(m => m.toLowerCase() === typedMaterial.toLowerCase()) || typedMaterial;
-    const typedFit = $('pfFit').value.trim();
-    const fit = fitOptions.find(f => f.toLowerCase() === typedFit.toLowerCase()) || typedFit;
-    if (!material) { toast('Type or pick a material', 'error'); return; }
-    if (!fit) { toast('Type or pick a fit', 'error'); return; }
+    addMaterialOption();
+    addFitOption();
+    const material = $('pfMaterial').value.trim();
+    const fit = $('pfFit').value.trim();
+    if (!material) { toast('Pick a material or type a new one', 'error'); return; }
+    if (!fit) { toast('Pick a fit or type a new one', 'error'); return; }
 
     const payload = {
       name: $('pfName').value.trim(),
