@@ -337,6 +337,169 @@ async function renderProducts(area) {
   $('addProductBtn').addEventListener('click', () => openProductModal(null));
 }
 
+// Single-field combo: click to see saved values, or type a new value.
+function setupSingleCombo({ input, list, options }) {
+  const close = () => list.classList.add('hidden');
+  const render = () => {
+    const filter = input.value.trim();
+    const f = filter.toLowerCase();
+    const shown = options.filter(o => !f || o.label.toLowerCase().includes(f));
+    const exact = options.some(o => o.label.toLowerCase() === f);
+    list.innerHTML = (shown.length
+      ? shown.map(o => `<div class="combo-item ${f === o.label.toLowerCase() ? 'active' : ''}" data-value="${esc(o.value)}">${esc(o.label)}</div>`).join('')
+      : '<div class="combo-empty">No saved values yet</div>')
+      + (filter && !exact ? `<div class="combo-item combo-add" data-add="1">+ Add "${esc(filter)}"</div>` : '');
+  };
+  const open = () => {
+    document.querySelectorAll('.combo-list').forEach(l => { if (l !== list) l.classList.add('hidden'); });
+    render();
+    list.classList.remove('hidden');
+  };
+  const choose = (label) => {
+    const val = label.trim();
+    if (!val) return;
+    const existing = options.find(o => o.label.toLowerCase() === val.toLowerCase());
+    if (!existing) options.push({ value: val, label: val, isNew: true });
+    input.value = existing ? existing.label : val;
+    close();
+  };
+  list.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    const item = e.target.closest('.combo-item');
+    if (!item) return;
+    if (item.dataset.add) { choose(input.value); return; }
+    const opt = options.find(o => String(o.value) === item.dataset.value);
+    if (opt) input.value = opt.label;
+    close();
+  });
+  input.addEventListener('focus', open);
+  input.addEventListener('click', open);
+  input.addEventListener('input', () => { render(); list.classList.remove('hidden'); });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const f = input.value.trim();
+      if (!f) return;
+      const match = options.find(o => o.label.toLowerCase() === f.toLowerCase());
+      if (match) { input.value = match.label; close(); } else choose(f);
+    } else if (e.key === 'Escape') close();
+  });
+  input.addEventListener('blur', () => setTimeout(close, 120));
+  const root = input.closest('.combo');
+  const arrow = root ? root.querySelector('.combo-arrow') : null;
+  if (arrow) arrow.addEventListener('mousedown', (e) => { e.preventDefault(); input.focus(); open(); });
+}
+
+// Multi-value combo: tick saved values, or type a new one. Selected values show as chips.
+function setupMultiCombo({ input, list, chips, options, selected, hasHex = false, upper = false }) {
+  const close = () => list.classList.add('hidden');
+  const renderChips = () => {
+    chips.innerHTML = [...selected].map(val => {
+      const opt = options.find(o => o.value === val) || { label: val };
+      return `<span class="combo-chip">${opt.hex ? `<span class="color-dot" style="background:${esc(opt.hex)}"></span>` : ''}${esc(opt.label)}<button type="button" data-remove="${esc(val)}" aria-label="Remove">&times;</button></span>`;
+    }).join('');
+  };
+  const renderList = () => {
+    const filter = input.value.trim();
+    const f = filter.toLowerCase();
+    const typed = upper ? filter.toUpperCase() : filter;
+    const shown = options.filter(o => !f || o.label.toLowerCase().includes(f));
+    const exact = options.some(o => o.label.toLowerCase() === f);
+    list.innerHTML = (shown.length
+      ? shown.map(o => `<div class="combo-item ${selected.has(o.value) ? 'active' : ''}" data-value="${esc(o.value)}">${o.hex ? `<span class="color-dot" style="background:${esc(o.hex)}"></span>` : ''}${selected.has(o.value) ? '<span class="combo-tick">&#10003;</span>' : ''}${esc(o.label)}</div>`).join('')
+      : '<div class="combo-empty">No saved values yet</div>')
+      + (filter && !exact ? `<div class="combo-item combo-add" data-add="1">${hasHex ? `<input type="color" class="combo-add-hex" value="${esc((options.find(o => o.hex) || {}).hex || '#111111')}" />` : ''}+ Add "${esc(typed)}"</div>` : '');
+  };
+  const open = () => {
+    document.querySelectorAll('.combo-list').forEach(l => { if (l !== list) l.classList.add('hidden'); });
+    renderList();
+    list.classList.remove('hidden');
+  };
+  const ensureOption = (label, hex) => {
+    let val = String(label || '').trim();
+    if (!val) return null;
+    if (upper) val = val.toUpperCase();
+    let opt = options.find(o => o.label.toLowerCase() === val.toLowerCase());
+    if (!opt) {
+      opt = { value: val, label: val, hex: hex || (options.find(o => o.hex) || {}).hex || '#111111', isNew: true };
+      options.push(opt);
+    }
+    return opt;
+  };
+  const addValue = (label, hex) => {
+    const opt = ensureOption(label, hex);
+    if (!opt) return;
+    selected.add(opt.value);
+    renderChips();
+    renderList();
+  };
+  chips.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-remove]');
+    if (!btn) return;
+    e.preventDefault();
+    selected.delete(btn.dataset.remove);
+    renderChips();
+    if (!list.classList.contains('hidden')) renderList();
+  });
+  list.addEventListener('mousedown', (e) => {
+    if (e.target.closest('.combo-add-hex')) return;
+    e.preventDefault();
+    const item = e.target.closest('.combo-item');
+    if (!item) return;
+    if (item.dataset.add) {
+      const filter = input.value.trim();
+      const hexEl = item.querySelector('.combo-add-hex');
+      addValue(upper ? filter.toUpperCase() : filter, hexEl ? hexEl.value : undefined);
+      input.value = '';
+      renderList();
+      return;
+    }
+    const val = item.dataset.value;
+    if (selected.has(val)) selected.delete(val); else selected.add(val);
+    renderChips();
+    renderList();
+  });
+  input.addEventListener('focus', open);
+  input.addEventListener('click', open);
+  input.addEventListener('input', () => { renderList(); list.classList.remove('hidden'); });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const f = input.value.trim();
+      if (!f) return;
+      const match = options.find(o => o.label.toLowerCase() === f.toLowerCase());
+      addValue(match ? match.label : f);
+      input.value = '';
+      renderList();
+    } else if (e.key === 'Escape') close();
+  });
+  input.addEventListener('blur', (e) => {
+    if (e.relatedTarget && e.relatedTarget.classList && e.relatedTarget.classList.contains('combo-add-hex')) return;
+    setTimeout(close, 150);
+  });
+  const root = input.closest('.combo');
+  const arrow = root ? root.querySelector('.combo-arrow') : null;
+  if (arrow) arrow.addEventListener('mousedown', (e) => { e.preventDefault(); input.focus(); open(); });
+  // Align saved values with option labels (case-insensitive).
+  const aligned = [...selected].map(s => {
+    const opt = options.find(o => o.label.toLowerCase() === String(s).toLowerCase());
+    return opt ? opt.value : s;
+  });
+  selected.clear();
+  aligned.forEach(s => selected.add(s));
+  renderChips();
+  return {
+    getSelected: () => [...selected],
+    commitTyped: () => {
+      const f = input.value.trim();
+      if (!f) return;
+      const match = options.find(o => o.label.toLowerCase() === f.toLowerCase());
+      addValue(match ? match.label : f);
+      input.value = '';
+    }
+  };
+}
+
 function openProductModal(prod) {
   const isEdit = Boolean(prod);
   const uniq = (arr) => [...new Set(arr.map(v => String(v || '').trim()).filter(Boolean))];
@@ -363,8 +526,9 @@ function openProductModal(prod) {
   if (!colorMap.size) colorMap.set('Obsidian Black|#111111', { name: 'Obsidian Black', hex: '#111111' });
   const colorOptions = [...colorMap.values()];
   const DEFAULT_COLORS = colorOptions;
-  const matVal = prod?.material || materialOptions[0] || '';
-  const fitVal = prod?.fit || fitOptions[0] || '';
+  const matVal = prod?.material || '';
+  const fitVal = prod?.fit || '';
+  const catVal = (state.categories.find(c => c.id === prod?.category_id) || {}).name || '';
   const selectedSizes = new Set((prod?.sizes || ['S', 'M', 'L', 'XL', 'XXL']).map(s => String(s).toUpperCase()));
   const selectedColors = new Set((prod?.colors || DEFAULT_COLORS).map(c => `${c.name}|${c.hex || '#111111'}`));
   const imgUrl = prod?.image_url || '';
@@ -387,9 +551,11 @@ function openProductModal(prod) {
       <div class="form-grid-3">
         <div class="form-group">
           <label>Category</label>
-          <select id="pfCategory">
-            ${state.categories.map(c => `<option value="${c.id}" ${prod?.category_id === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
-          </select>
+          <div class="combo">
+            <input type="text" id="pfCategory" value="${esc(catVal)}" placeholder="Select or type a category" autocomplete="off" />
+            <button type="button" class="combo-arrow" tabindex="-1" aria-label="Show categories">&#9662;</button>
+            <div class="combo-list hidden" id="pfCategoryList"></div>
+          </div>
         </div>
         <div class="form-group">
           <label>Selling Price (${state.currency}) *</label>
@@ -425,43 +591,40 @@ function openProductModal(prod) {
       <div class="form-grid-2">
         <div class="form-group">
           <label>Material</label>
-          <select id="pfMaterial">
-            ${materialOptions.map(m => `<option value="${esc(m)}" ${m === matVal ? 'selected' : ''}>${esc(m)}</option>`).join('')}
-          </select>
-          <input type="text" id="pfMaterialNew" placeholder="Or type a new material and press Enter" style="margin-top:8px" autocomplete="off" />
+          <div class="combo">
+            <input type="text" id="pfMaterial" value="${esc(matVal)}" placeholder="Select or type a material" autocomplete="off" />
+            <button type="button" class="combo-arrow" tabindex="-1" aria-label="Show materials">&#9662;</button>
+            <div class="combo-list hidden" id="pfMaterialList"></div>
+          </div>
         </div>
         <div class="form-group">
           <label>Fit</label>
-          <select id="pfFit">
-            ${fitOptions.map(f => `<option value="${esc(f)}" ${f === fitVal ? 'selected' : ''}>${esc(f)}</option>`).join('')}
-          </select>
-          <input type="text" id="pfFitNew" placeholder="Or type a new fit and press Enter" style="margin-top:8px" autocomplete="off" />
+          <div class="combo">
+            <input type="text" id="pfFit" value="${esc(fitVal)}" placeholder="Select or type a fit" autocomplete="off" />
+            <button type="button" class="combo-arrow" tabindex="-1" aria-label="Show fits">&#9662;</button>
+            <div class="combo-list hidden" id="pfFitList"></div>
+          </div>
         </div>
       </div>
 
       <div class="form-group">
-        <label>Sizes (tick all that apply, or type a new size and press Enter)</label>
-        <div class="chip-list" id="pfSizes">
-          ${sizeOptions.map(s => `<label class="chip-check"><input type="checkbox" value="${esc(s)}" ${selectedSizes.has(s) ? 'checked' : ''} /><span>${esc(s)}</span></label>`).join('')}
+        <label>Sizes</label>
+        <div class="combo combo-multi">
+          <div class="combo-chips" id="pfSizesChips"></div>
+          <input type="text" id="pfSizesInput" placeholder="Select or type a size" autocomplete="off" />
+          <button type="button" class="combo-arrow" tabindex="-1" aria-label="Show sizes">&#9662;</button>
+          <div class="combo-list hidden" id="pfSizesList"></div>
         </div>
-        <input type="text" id="pfNewSize" list="pfSizeList" placeholder="Type a new size (e.g. 3XL)" style="margin-top:8px" autocomplete="off" />
-        <datalist id="pfSizeList">
-          ${sizeOptions.map(s => `<option value="${esc(s)}"></option>`).join('')}
-        </datalist>
       </div>
 
       <div class="form-group">
-        <label>Colors (tick all that apply, or type a new color name and press Enter)</label>
-        <div class="chip-list" id="pfColors">
-          ${colorOptions.map(c => `<label class="chip-check"><input type="checkbox" value="${esc(c.name)}|${esc(c.hex)}" ${selectedColors.has(`${c.name}|${c.hex}`) ? 'checked' : ''} /><span class="color-dot" style="background:${esc(c.hex)}"></span><span>${esc(c.name)}</span></label>`).join('')}
+        <label>Colors</label>
+        <div class="combo combo-multi">
+          <div class="combo-chips" id="pfColorsChips"></div>
+          <input type="text" id="pfColorsInput" placeholder="Select or type a color" autocomplete="off" />
+          <button type="button" class="combo-arrow" tabindex="-1" aria-label="Show colors">&#9662;</button>
+          <div class="combo-list hidden" id="pfColorsList"></div>
         </div>
-        <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
-          <input type="text" id="pfNewColorName" list="pfColorList" placeholder="Type a new color name (e.g. Navy Blue)" style="flex:1;min-width:140px" autocomplete="off" />
-          <input type="color" id="pfNewColorHex" value="#111111" title="Pick the color" style="width:48px;height:40px;padding:2px" />
-        </div>
-        <datalist id="pfColorList">
-          ${colorOptions.map(c => `<option value="${esc(c.name)}"></option>`).join('')}
-        </datalist>
       </div>
 
       <div class="form-group">
@@ -503,80 +666,38 @@ function openProductModal(prod) {
     if (pos !== null) e.target.setSelectionRange(pos, pos);
   });
 
-  // Type a new value in the box under the dropdown. Enter or Save adds it to the dropdown.
-  const bindAddOption = (selId, inputId) => {
-    const sel = $(selId);
-    const input = $(inputId);
-    const add = () => {
-      const val = input.value.trim();
-      if (!val) return;
-      const existing = [...sel.options].find(o => o.value.toLowerCase() === val.toLowerCase());
-      if (existing) {
-        sel.value = existing.value;
-      } else {
-        const opt = document.createElement('option');
-        opt.value = val;
-        opt.textContent = val;
-        sel.appendChild(opt);
-        sel.value = val;
-      }
-      input.value = '';
-    };
-    input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); add(); }
-    });
-    input.addEventListener('change', add);
-    return add;
-  };
-  const addMaterialOption = bindAddOption('pfMaterial', 'pfMaterialNew');
-  const addFitOption = bindAddOption('pfFit', 'pfFitNew');
-
-  const addSizeChip = () => {
-    const input = $('pfNewSize');
-    const val = input.value.trim().toUpperCase();
-    if (!val) return;
-    const box = $('pfSizes');
-    const existing = [...box.querySelectorAll('input[type="checkbox"]')].find(c => c.value === val);
-    if (existing) {
-      existing.checked = true;
-    } else {
-      const label = document.createElement('label');
-      label.className = 'chip-check';
-      label.innerHTML = `<input type="checkbox" value="${esc(val)}" checked /><span>${esc(val)}</span>`;
-      box.appendChild(label);
-    }
-    input.value = '';
-  };
-  $('pfNewSize').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') { e.preventDefault(); addSizeChip(); }
+  setupSingleCombo({
+    input: $('pfCategory'),
+    list: $('pfCategoryList'),
+    options: state.categories.map(c => ({ value: String(c.id), label: c.name }))
   });
-  $('pfNewSize').addEventListener('change', addSizeChip);
-
-  const addColorChip = () => {
-    const nameInput = $('pfNewColorName');
-    const name = nameInput.value.trim();
-    const hex = $('pfNewColorHex').value || '#111111';
-    if (!name) return;
-    const val = `${name}|${hex}`;
-    const box = $('pfColors');
-    const existing = [...box.querySelectorAll('input[type="checkbox"]')].find(c => c.value.toLowerCase() === val.toLowerCase());
-    const sameName = [...box.querySelectorAll('input[type="checkbox"]')].find(c => c.value.split('|')[0].toLowerCase() === name.toLowerCase());
-    if (existing) {
-      existing.checked = true;
-    } else if (sameName) {
-      sameName.checked = true;
-    } else {
-      const label = document.createElement('label');
-      label.className = 'chip-check';
-      label.innerHTML = `<input type="checkbox" value="${esc(val)}" checked /><span class="color-dot" style="background:${esc(hex)}"></span><span>${esc(name)}</span>`;
-      box.appendChild(label);
-    }
-    nameInput.value = '';
-  };
-  $('pfNewColorName').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') { e.preventDefault(); addColorChip(); }
+  setupSingleCombo({
+    input: $('pfMaterial'),
+    list: $('pfMaterialList'),
+    options: materialOptions.map(m => ({ value: m, label: m }))
   });
-  $('pfNewColorName').addEventListener('change', addColorChip);
+  setupSingleCombo({
+    input: $('pfFit'),
+    list: $('pfFitList'),
+    options: fitOptions.map(f => ({ value: f, label: f }))
+  });
+  const sizesCombo = setupMultiCombo({
+    input: $('pfSizesInput'),
+    list: $('pfSizesList'),
+    chips: $('pfSizesChips'),
+    options: sizeOptions.map(s => ({ value: s, label: s })),
+    selected: selectedSizes,
+    upper: true
+  });
+  const colorOptionList = colorOptions.map(c => ({ value: c.name, label: c.name, hex: c.hex }));
+  const colorsCombo = setupMultiCombo({
+    input: $('pfColorsInput'),
+    list: $('pfColorsList'),
+    chips: $('pfColorsChips'),
+    options: colorOptionList,
+    selected: new Set([...selectedColors].map(v => v.split('|')[0])),
+    hasHex: true
+  });
 
   function renderProductGallery() {
     const box = $('pfGallery');
@@ -637,39 +758,52 @@ function openProductModal(prod) {
 
   $('productForm').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const sizes = [...$('pfSizes').querySelectorAll('input[type="checkbox"]:checked')].map(c => c.value.toUpperCase());
-    const colors = [...$('pfColors').querySelectorAll('input[type="checkbox"]:checked')].map(c => {
-      const [name, hex] = c.value.split('|');
-      return { name: (name || 'Black').trim(), hex: (hex || '#111111').trim() };
-    }).filter(c => c.name);
-    addMaterialOption();
-    addFitOption();
     const material = $('pfMaterial').value.trim();
     const fit = $('pfFit').value.trim();
     if (!material) { toast('Pick a material or type a new one', 'error'); return; }
     if (!fit) { toast('Pick a fit or type a new one', 'error'); return; }
-
-    const payload = {
-      name: $('pfName').value.trim(),
-      sku: $('pfSku').value.trim().toUpperCase(),
-      category_id: Number($('pfCategory').value) || null,
-      price: Number($('pfPrice').value),
-      compare_price: $('pfCompare').value === '' ? null : Number($('pfCompare').value),
-      stock_qty: Number($('pfStock').value),
-      low_stock_threshold: Number($('pfLowStock').value),
-      badge: $('pfBadge').value,
-      material,
-      fit,
-      sizes,
-      colors,
-      description: $('pfDesc').value.trim(),
-      image_url: galleryImages[0] || '',
-      gallery: galleryImages,
-      active: $('pfActive').checked,
-      featured: $('pfFeatured').checked
-    };
+    sizesCombo.commitTyped();
+    colorsCombo.commitTyped();
+    const sizes = sizesCombo.getSelected();
+    const colors = colorsCombo.getSelected().map(name => {
+      const opt = colorOptionList.find(c => c.value === name);
+      return { name, hex: (opt && opt.hex) || '#111111' };
+    }).filter(c => c.name);
+    const typedCat = $('pfCategory').value.trim();
 
     try {
+      let categoryId = null;
+      if (typedCat) {
+        const matchCat = state.categories.find(c => String(c.name).toLowerCase() === typedCat.toLowerCase());
+        if (matchCat) {
+          categoryId = matchCat.id;
+        } else {
+          const catRes = await adminApi.createCategory({ name: typedCat, active: true });
+          categoryId = catRes && catRes.category ? catRes.category.id : null;
+          toast(`New category "${typedCat}" added`, 'success');
+        }
+      }
+
+      const payload = {
+        name: $('pfName').value.trim(),
+        sku: $('pfSku').value.trim().toUpperCase(),
+        category_id: categoryId,
+        price: Number($('pfPrice').value),
+        compare_price: $('pfCompare').value === '' ? null : Number($('pfCompare').value),
+        stock_qty: Number($('pfStock').value),
+        low_stock_threshold: Number($('pfLowStock').value),
+        badge: $('pfBadge').value,
+        material,
+        fit,
+        sizes,
+        colors,
+        description: $('pfDesc').value.trim(),
+        image_url: galleryImages[0] || '',
+        gallery: galleryImages,
+        active: $('pfActive').checked,
+        featured: $('pfFeatured').checked
+      };
+
       if (isEdit) {
         await adminApi.updateProduct(prod.id, payload);
         toast(`Updated "${payload.name}" in database`, 'success');

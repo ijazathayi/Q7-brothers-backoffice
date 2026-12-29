@@ -543,6 +543,105 @@ table.data-table {
 }
 .status-tab.active .count { background: rgba(0, 0, 0, 0.2); }
 
+/* One-field combo boxes: click to pick a saved value, or type a new one */
+.combo { position: relative; }
+.combo > input { width: 100%; padding-right: 34px; }
+.combo-multi {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 42px;
+  padding: 6px 34px 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+}
+.combo-multi:focus-within { border-color: var(--gold); }
+.combo-multi > input {
+  flex: 1;
+  min-width: 110px;
+  border: none !important;
+  background: transparent !important;
+  padding: 4px 0 !important;
+  outline: none;
+  box-shadow: none !important;
+}
+.combo-chips { display: contents; }
+.combo-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 4px 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--gold);
+  background: rgba(232, 184, 56, 0.12);
+  font-size: 12px;
+  font-weight: 600;
+}
+.combo-chip button {
+  background: none;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  padding: 0 4px;
+  font-size: 14px;
+  line-height: 1;
+}
+.combo-arrow {
+  position: absolute;
+  right: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 12px;
+}
+.combo-list {
+  position: absolute;
+  z-index: 80;
+  left: 0;
+  right: 0;
+  top: calc(100% + 4px);
+  max-height: 220px;
+  overflow-y: auto;
+  background: #15161a;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+  padding: 4px;
+}
+.combo-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 13px;
+  color: inherit;
+}
+.combo-item:hover { background: rgba(232, 184, 56, 0.12); }
+.combo-item.active { background: rgba(232, 184, 56, 0.16); color: var(--gold-bright); font-weight: 600; }
+.combo-item.combo-add { color: var(--gold-bright); font-weight: 600; }
+.combo-empty { padding: 8px 10px; font-size: 12px; color: var(--muted); }
+.combo-tick { color: var(--gold); font-size: 11px; }
+.combo-add-hex {
+  width: 28px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: transparent;
+}
+
 .chip-list { display: flex; flex-wrap: wrap; gap: 8px; }
 .chip-check {
   display: inline-flex;
