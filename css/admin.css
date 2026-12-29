@@ -503,10 +503,52 @@ table.data-table {
 .data-table tbody tr:hover { background: rgba(255, 255, 255, 0.025); }
 
 .thumb {
-  width: 46px;
-  height: 46px;
+  width: 56px;
+  height: 56px;
   border-radius: 8px;
   object-fit: cover;
+  border: 1px solid var(--border);
+  background: #0a0a0d;
+  flex-shrink: 0;
+}
+
+.status-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.status-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.status-tab:hover { border-color: var(--gold); }
+.status-tab.active { background: var(--gold); color: #09090b; border-color: var(--gold); }
+.status-tab .count {
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  font-size: 11px;
+  text-align: center;
+}
+.status-tab.active .count { background: rgba(0, 0, 0, 0.2); }
+
+.order-thumbs { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.order-thumbs img {
+  width: 42px;
+  height: 42px;
+  object-fit: cover;
+  border-radius: 6px;
   border: 1px solid var(--border);
   background: #0a0a0d;
 }

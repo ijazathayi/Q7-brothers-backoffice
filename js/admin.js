@@ -558,51 +558,74 @@ function openProductModal(prod) {
 async function renderInventory(area) {
   const { products } = await adminApi.getProducts();
   state.products = products || [];
+  const stockState = (p) => (p.stock_qty === 0 ? 'out' : p.stock_qty <= p.low_stock_threshold ? 'low' : 'in');
+  const tabs = [
+    { key: 'all', label: 'All Products' },
+    { key: 'in', label: 'In Stock' },
+    { key: 'low', label: 'Low Stock' },
+    { key: 'out', label: 'Out of Stock' }
+  ];
+  let activeTab = 'all';
 
   area.innerHTML = `
     <div class="panel-card">
       <div class="panel-head">
         <h3>Real-Time Stock Adjustments</h3>
-        <span class="pill gold">Writes directly to SQLite DB</span>
+        <span class="pill gold">Writes directly to the database</span>
       </div>
+      <div class="status-tabs" id="invTabs"></div>
       <div class="table-wrap">
         <table class="data-table">
           <thead><tr><th>Product</th><th>SKU</th><th>Price</th><th>Status</th><th>Stock Qty</th><th>Quick Save</th></tr></thead>
-          <tbody>
-            ${state.products.map(p => `
-              <tr>
-                <td>
-                  <div style="display:flex;align-items:center;gap:10px">
-                    <img src="${esc(mediaUrl(p.image_url))}" class="thumb" />
-                    <strong>${esc(p.name)}</strong>
-                  </div>
-                </td>
-                <td><code>${esc(p.sku)}</code></td>
-                <td>${money(p.price)}</td>
-                <td><span class="pill ${p.stock_qty === 0 ? 'red' : p.stock_qty <= p.low_stock_threshold ? 'amber' : 'green'}">${p.stock_qty === 0 ? 'Sold Out' : p.stock_qty <= p.low_stock_threshold ? 'Low Stock' : 'In Stock'}</span></td>
-                <td><input type="number" class="inline-input" min="0" value="${p.stock_qty}" id="invQty_${p.id}" /></td>
-                <td><button class="btn-gold btn-sm" data-save-inv="${p.id}">Update DB</button></td>
-              </tr>
-            `).join('')}
-          </tbody>
+          <tbody id="invTbody"></tbody>
         </table>
       </div>
     </div>
   `;
 
-  area.querySelectorAll('[data-save-inv]').forEach(btn => {
-    btn.addEventListener('click', async () => {
-      const id = Number(btn.dataset.saveInv);
-      const qty = Math.max(0, Number($(`invQty_${id}`).value));
-      try {
-        await adminApi.updateProduct(id, { stock_qty: qty });
-        toast('Inventory updated in database', 'success');
-        renderInventory(area);
-      } catch (err) {
-        toast(err.message, 'error');
-      }
+  const paint = () => {
+    $('invTabs').innerHTML = tabs.map(t => `
+      <button type="button" class="status-tab ${activeTab === t.key ? 'active' : ''}" data-inv-tab="${t.key}">
+        ${esc(t.label)} <span class="count">${t.key === 'all' ? state.products.length : state.products.filter(p => stockState(p) === t.key).length}</span>
+      </button>
+    `).join('');
+    const list = state.products.filter(p => activeTab === 'all' || stockState(p) === activeTab);
+    $('invTbody').innerHTML = list.map(p => `
+      <tr>
+        <td>
+          <div style="display:flex;align-items:center;gap:10px">
+            <img src="${esc(mediaUrl(p.image_url))}" class="thumb" alt="${esc(p.name)}" />
+            <strong>${esc(p.name)}</strong>
+          </div>
+        </td>
+        <td><code>${esc(p.sku)}</code></td>
+        <td>${money(p.price)}</td>
+        <td><span class="pill ${p.stock_qty === 0 ? 'red' : p.stock_qty <= p.low_stock_threshold ? 'amber' : 'green'}">${p.stock_qty === 0 ? 'Sold Out' : p.stock_qty <= p.low_stock_threshold ? 'Low Stock' : 'In Stock'}</span></td>
+        <td><input type="number" class="inline-input" min="0" value="${p.stock_qty}" id="invQty_${p.id}" /></td>
+        <td><button class="btn-gold btn-sm" data-save-inv="${p.id}">Update DB</button></td>
+      </tr>
+    `).join('') || '<tr><td colspan="6" style="text-align:center;color:var(--muted)">No products in this list.</td></tr>';
+
+    $('invTabs').querySelectorAll('[data-inv-tab]').forEach(btn => {
+      btn.addEventListener('click', () => { activeTab = btn.dataset.invTab; paint(); });
     });
-  });
+    $('invTbody').querySelectorAll('[data-save-inv]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const id = Number(btn.dataset.saveInv);
+        const qty = Math.max(0, Number($(`invQty_${id}`).value));
+        try {
+          const res = await adminApi.updateProduct(id, { stock_qty: qty });
+          const item = state.products.find(p => p.id === id);
+          if (item) item.stock_qty = res?.product?.stock_qty ?? qty;
+          toast('Inventory updated in database', 'success');
+          paint();
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      });
+    });
+  };
+  paint();
 }
 
 // ==================== CATEGORIES MANAGER ====================
@@ -716,6 +739,16 @@ async function renderOrders(area) {
   state.orders = orders || [];
 
   const statuses = ['pending', 'confirmed', 'packed', 'shipped', 'delivered', 'cancelled'];
+  const statusTabs = [
+    { key: 'all', label: 'All Orders' },
+    { key: 'pending', label: 'New / Received' },
+    { key: 'confirmed', label: 'Confirmed' },
+    { key: 'packed', label: 'Packed' },
+    { key: 'shipped', label: 'Shipped' },
+    { key: 'delivered', label: 'Delivered' },
+    { key: 'cancelled', label: 'Cancelled' }
+  ];
+  let activeTab = 'all';
 
   area.innerHTML = `
     <div class="panel-card">
@@ -727,19 +760,27 @@ async function renderOrders(area) {
             <option value="grid">Grid view</option>
             <option value="images">Image view</option>
           </select>
-          <select id="orderStatusFilter" class="search-input" style="min-width:160px">
-            <option value="all">All Statuses</option>
-            ${statuses.map(s => `<option value="${s}">${s.toUpperCase()}</option>`).join('')}
-          </select>
           <input type="search" id="orderSearch" class="search-input" placeholder="Search order #, customer..." />
         </div>
       </div>
+      <div class="status-tabs" id="orderTabs"></div>
       <div id="ordersContainer"></div>
     </div>
   `;
 
+  const renderTabs = () => {
+    $('orderTabs').innerHTML = statusTabs.map(t => `
+      <button type="button" class="status-tab ${activeTab === t.key ? 'active' : ''}" data-order-tab="${t.key}">
+        ${esc(t.label)} <span class="count">${t.key === 'all' ? state.orders.length : state.orders.filter(o => o.status === t.key).length}</span>
+      </button>
+    `).join('');
+    $('orderTabs').querySelectorAll('[data-order-tab]').forEach(btn => {
+      btn.addEventListener('click', () => { activeTab = btn.dataset.orderTab; renderTabs(); paint(); });
+    });
+  };
+
   const paint = () => {
-    const sf = $('orderStatusFilter').value;
+    const sf = activeTab;
     const q = $('orderSearch').value.trim().toLowerCase();
     const mode = $('orderViewMode') ? $('orderViewMode').value : 'list';
     const list = state.orders.filter(o => {
@@ -750,6 +791,14 @@ async function renderOrders(area) {
 
     const container = $('ordersContainer');
     if (!container) return;
+
+    const orderThumbs = (o, max = 3) => {
+      const imgs = (o.items || []).slice(0, max).map(i =>
+        `<img src="${esc(mediaUrl(i.image_url || ''))}" alt="${esc(i.product_name)}" title="${esc(i.product_name)}" />`
+      ).join('');
+      const more = (o.items || []).length > max ? `<span style="font-size:11px;color:var(--muted)">+${o.items.length - max}</span>` : '';
+      return `<div class="order-thumbs">${imgs}${more}</div>`;
+    };
 
     const statusSelectHtml = (o) => `
       <select class="inline-input" style="width:128px" data-order-status="${o.id}">
@@ -772,7 +821,7 @@ async function renderOrders(area) {
         <tr>
           <td><strong>${esc(o.order_number)}</strong><div style="font-size:11px;color:var(--muted)">${esc(o.created_at.slice(0, 16))}</div></td>
           <td><strong>${esc(o.customer_name)}</strong><div style="font-size:11.5px;color:var(--muted)">${esc(o.email)} • ${esc(o.phone)}</div></td>
-          <td>${o.items.length} item(s)</td>
+          <td><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">${orderThumbs(o)}<span style="font-size:12px;color:var(--muted)">${o.items.length} item(s)</span></div></td>
           <td><strong>${money(o.total)}</strong></td>
           <td>${esc(o.payment_method)}</td>
           <td>${statusSelectHtml(o)}</td>
@@ -788,7 +837,8 @@ async function renderOrders(area) {
                 <strong>${esc(o.order_number)}</strong>
                 <span style="font-size:11px;color:var(--muted)">${esc(o.created_at.slice(0, 16))}</span>
               </div>
-              <div style="font-size:13px;margin-bottom:4px"><strong>${esc(o.customer_name)}</strong></div>
+              ${orderThumbs(o)}
+              <div style="font-size:13px;margin-bottom:4px;margin-top:8px"><strong>${esc(o.customer_name)}</strong></div>
               <div style="font-size:11.5px;color:var(--muted);margin-bottom:8px">${esc(o.email)}</div>
               <div style="font-size:12px;margin-bottom:6px">${o.items.length} item(s) • ${money(o.total)}</div>
               <div style="margin-bottom:8px">${statusSelectHtml(o)}</div>
@@ -808,7 +858,7 @@ async function renderOrders(area) {
                 <span style="font-size:11px;color:var(--muted)">${esc(o.created_at.slice(0, 16))}</span>
               </div>
               <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
-                ${o.items.map(i => `<img src="${esc(mediaUrl(i.image_url || '/uploads/q7-logo.png'))}" alt="${esc(i.product_name)}" title="${esc(i.product_name)}" style="width:56px;height:56px;object-fit:cover;border-radius:6px;border:1px solid var(--border)" />`).join('')}
+                ${o.items.map(i => `<img src="${esc(mediaUrl(i.image_url || ''))}" alt="${esc(i.product_name)}" title="${esc(i.product_name)}" style="width:56px;height:56px;object-fit:cover;border-radius:6px;border:1px solid var(--border);background:#0a0a0d" />`).join('')}
               </div>
               <div style="font-size:13px;margin-bottom:4px"><strong>${esc(o.customer_name)}</strong></div>
               <div style="font-size:12px;margin-bottom:6px">${o.items.length} item(s) • ${money(o.total)} • ${esc(o.payment_method)}</div>
@@ -823,9 +873,13 @@ async function renderOrders(area) {
     container.querySelectorAll('[data-order-status]').forEach(sel => {
       sel.addEventListener('change', async () => {
         try {
-          await adminApi.updateOrderStatus(Number(sel.dataset.orderStatus), sel.value);
+          const orderId = Number(sel.dataset.orderStatus);
+          await adminApi.updateOrderStatus(orderId, sel.value);
+          const item = state.orders.find(x => x.id === orderId);
+          if (item) item.status = sel.value;
           toast(`Order status updated to ${sel.value.toUpperCase()}`, 'success');
-          renderOrders(area);
+          renderTabs();
+          paint();
         } catch (err) {
           toast(err.message, 'error');
         }
@@ -853,10 +907,11 @@ async function renderOrders(area) {
           </div>
           <div class="table-wrap" style="margin-bottom:14px">
             <table class="data-table">
-              <thead><tr><th>Item</th><th>Size</th><th>Color</th><th>Qty</th><th>Total</th></tr></thead>
+              <thead><tr><th>Image</th><th>Item</th><th>Size</th><th>Color</th><th>Qty</th><th>Total</th></tr></thead>
               <tbody>
                 ${o.items.map(i => `
                   <tr>
+                    <td><img src="${esc(mediaUrl(i.image_url || ''))}" class="thumb" alt="${esc(i.product_name)}" /></td>
                     <td>${esc(i.product_name)}</td>
                     <td>${esc(i.size)}</td>
                     <td>${esc(i.color)}</td>
@@ -878,8 +933,8 @@ async function renderOrders(area) {
     });
   };
 
+  renderTabs();
   paint();
-  $('orderStatusFilter').addEventListener('change', paint);
   $('orderSearch').addEventListener('input', paint);
   if ($('orderViewMode')) $('orderViewMode').addEventListener('change', paint);
 }
