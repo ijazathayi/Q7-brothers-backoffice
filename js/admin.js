@@ -62,6 +62,28 @@ function statusPillClass(status) {
   }
 }
 
+// UPI payment helpers. Delivery status and payment status are separate.
+function isUpiOrder(order) {
+  return String(order.payment_method || '').toUpperCase() === 'UPI';
+}
+function isUpiUnpaid(order) {
+  return isUpiOrder(order) && String(order.payment_status || 'pending') !== 'paid' && order.status !== 'cancelled';
+}
+function paymentStatusLabel(order) {
+  if (!isUpiOrder(order)) return 'COD';
+  const ps = String(order.payment_status || 'pending');
+  if (ps === 'paid') return 'Paid';
+  if (ps === 'submitted') return 'UTR submitted';
+  return 'Payment pending';
+}
+function paymentPillClass(order) {
+  if (!isUpiOrder(order)) return 'gray';
+  const ps = String(order.payment_status || 'pending');
+  if (ps === 'paid') return 'green';
+  if (ps === 'submitted') return 'blue';
+  return 'amber';
+}
+
 function readFileAsDataUrl(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -1012,7 +1034,8 @@ async function renderOrders(area) {
     { key: 'packed', label: 'Packed' },
     { key: 'shipped', label: 'Shipped' },
     { key: 'delivered', label: 'Delivered' },
-    { key: 'cancelled', label: 'Cancelled' }
+    { key: 'cancelled', label: 'Cancelled' },
+    { key: 'payment_pending', label: 'Payment Pending' }
   ];
   let activeTab = 'all';
 
@@ -1034,10 +1057,15 @@ async function renderOrders(area) {
     </div>
   `;
 
+  const tabCount = (key) => {
+    if (key === 'all') return state.orders.length;
+    if (key === 'payment_pending') return state.orders.filter(o => isUpiUnpaid(o)).length;
+    return state.orders.filter(o => o.status === key).length;
+  };
   const renderTabs = () => {
     $('orderTabs').innerHTML = statusTabs.map(t => `
       <button type="button" class="status-tab ${activeTab === t.key ? 'active' : ''}" data-order-tab="${t.key}">
-        ${esc(t.label)} <span class="count">${t.key === 'all' ? state.orders.length : state.orders.filter(o => o.status === t.key).length}</span>
+        ${esc(t.label)} <span class="count">${tabCount(t.key)}</span>
       </button>
     `).join('');
     $('orderTabs').querySelectorAll('[data-order-tab]').forEach(btn => {
@@ -1050,7 +1078,8 @@ async function renderOrders(area) {
     const q = $('orderSearch').value.trim().toLowerCase();
     const mode = $('orderViewMode') ? $('orderViewMode').value : 'list';
     const list = state.orders.filter(o => {
-      if (sf !== 'all' && o.status !== sf) return false;
+      if (sf === 'payment_pending') { if (!isUpiUnpaid(o)) return false; }
+      else if (sf !== 'all' && o.status !== sf) return false;
       if (q && !o.order_number.toLowerCase().includes(q) && !o.customer_name.toLowerCase().includes(q) && !o.email.toLowerCase().includes(q)) return false;
       return true;
     });
@@ -1073,11 +1102,17 @@ async function renderOrders(area) {
       shipped: { next: 'delivered', label: 'Mark Delivered' }
     };
     const statusPillHtml = (o) => `<span class="pill ${statusPillClass(o.status)}">${esc(o.status)}</span>`;
+    const paymentPillHtml = (o) => `<span class="pill ${paymentPillClass(o)}">${esc(paymentStatusLabel(o))}</span>`;
     const orderActionButtons = (o) => {
       const step = NEXT_STEP[o.status];
       const canCancel = ['pending', 'confirmed', 'packed'].includes(o.status);
+      const unpaidUpi = isUpiUnpaid(o);
+      // Unpaid UPI orders must be marked paid before they can be confirmed.
+      const blockedConfirm = unpaidUpi && step && step.next === 'confirmed';
       return `
-        ${step ? `<button class="btn-gold btn-sm" data-order-action="${o.id}" data-next-status="${step.next}">${step.label}</button>` : ''}
+        ${unpaidUpi ? `<button class="btn-gold btn-sm" data-order-paid="${o.id}">Mark Paid</button>` : ''}
+        ${step && !blockedConfirm ? `<button class="btn-gold btn-sm" data-order-action="${o.id}" data-next-status="${step.next}">${step.label}</button>` : ''}
+        ${blockedConfirm ? '<span style="font-size:11px;color:var(--amber)">Mark paid first</span>' : ''}
         ${canCancel ? `<button class="btn-outline btn-sm" data-order-action="${o.id}" data-next-status="cancelled">Cancel</button>` : ''}
         ${!step && !canCancel ? '<span style="font-size:11px;color:var(--muted)">No more changes</span>' : ''}
       `;
@@ -1101,7 +1136,7 @@ async function renderOrders(area) {
           <td><strong>${esc(o.customer_name)}</strong><div style="font-size:11.5px;color:var(--muted)">${esc(o.email)} • ${esc(o.phone)}</div></td>
           <td><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">${orderThumbs(o)}<span style="font-size:12px;color:var(--muted)">${o.items.length} item(s)</span></div></td>
           <td><strong>${money(o.total)}</strong></td>
-          <td>${esc(o.payment_method)}</td>
+          <td><div style="display:flex;flex-direction:column;gap:4px;align-items:flex-start">${paymentPillHtml(o)}${isUpiOrder(o) && o.upi_utr ? `<span style="font-size:11px;color:var(--muted)">UTR: ${esc(o.upi_utr)}</span>` : ''}</div></td>
           <td>${statusPillHtml(o)}</td>
           <td><div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">${orderActionButtons(o)}${detailsBtn(o)}</div></td>
         </tr>
@@ -1119,7 +1154,7 @@ async function renderOrders(area) {
               <div style="font-size:13px;margin-bottom:4px;margin-top:8px"><strong>${esc(o.customer_name)}</strong></div>
               <div style="font-size:11.5px;color:var(--muted);margin-bottom:8px">${esc(o.email)}</div>
               <div style="font-size:12px;margin-bottom:6px">${o.items.length} item(s) • ${money(o.total)}</div>
-              <div style="margin-bottom:8px">${statusPillHtml(o)}</div>
+              <div style="margin-bottom:8px;display:flex;gap:6px;flex-wrap:wrap">${statusPillHtml(o)}${paymentPillHtml(o)}</div>
               <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">${orderActionButtons(o)}${detailsBtn(o)}</div>
             </div>
           `).join('') || '<p style="color:var(--muted)">No matching orders.</p>'}
@@ -1139,8 +1174,8 @@ async function renderOrders(area) {
                 ${o.items.map(i => `<img src="${esc(mediaUrl(i.image_url || ''))}" alt="${esc(i.product_name)}" title="${esc(i.product_name)}" style="width:56px;height:56px;object-fit:cover;border-radius:6px;border:1px solid var(--border);background:#0a0a0d" />`).join('')}
               </div>
               <div style="font-size:13px;margin-bottom:4px"><strong>${esc(o.customer_name)}</strong></div>
-              <div style="font-size:12px;margin-bottom:6px">${o.items.length} item(s) • ${money(o.total)} • ${esc(o.payment_method)}</div>
-              <div style="margin-bottom:8px">${statusPillHtml(o)}</div>
+              <div style="font-size:12px;margin-bottom:6px">${o.items.length} item(s) • ${money(o.total)}</div>
+              <div style="margin-bottom:8px;display:flex;gap:6px;flex-wrap:wrap">${statusPillHtml(o)}${paymentPillHtml(o)}</div>
               <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">${orderActionButtons(o)}${detailsBtn(o)}</div>
             </div>
           `).join('') || '<p style="color:var(--muted)">No matching orders.</p>'}
@@ -1168,6 +1203,26 @@ async function renderOrders(area) {
       });
     });
 
+    container.querySelectorAll('[data-order-paid]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const orderId = Number(btn.dataset.orderPaid);
+        const o = state.orders.find(x => x.id === orderId);
+        const amount = o ? money(o.total) : '';
+        if (!confirm(`Mark order ${o?.order_number || ''} as PAID?\n\nCheck your bank statement first. Confirm that ${amount} arrived in your account.`)) return;
+        btn.disabled = true;
+        try {
+          const res = await adminApi.updateOrderPayment(orderId, 'paid');
+          if (o && res.order) Object.assign(o, res.order);
+          toast('Payment confirmed. You can now confirm the order.', 'success');
+          renderTabs();
+          paint();
+        } catch (err) {
+          btn.disabled = false;
+          toast(err.message, 'error');
+        }
+      });
+    });
+
     container.querySelectorAll('[data-view-order]').forEach(btn => {
       btn.addEventListener('click', () => {
         const o = state.orders.find(x => x.id === Number(btn.dataset.viewOrder));
@@ -1185,6 +1240,13 @@ async function renderOrders(area) {
               <strong style="color:var(--gold-bright)">Shipping Address</strong>
               <div>${esc(o.address)}</div>
               <div>${esc(o.city)}, ${esc(o.state)} ${esc(o.postal_code)}</div>
+            </div>
+            <div class="panel-card" style="padding:12px">
+              <strong style="color:var(--gold-bright)">Payment</strong>
+              <div>${esc(o.payment_method)} — <span class="pill ${paymentPillClass(o)}">${esc(paymentStatusLabel(o))}</span></div>
+              ${isUpiOrder(o) ? `<div style="color:var(--muted)">UTR: ${esc(o.upi_utr || 'Not entered')}</div>` : ''}
+              ${o.paid_at ? `<div style="color:var(--muted)">Paid at: ${esc(String(o.paid_at).slice(0, 16).replace('T', ' '))}</div>` : ''}
+              ${o.paid_by ? `<div style="color:var(--muted)">Checked by: ${esc(o.paid_by)}</div>` : ''}
             </div>
           </div>
           <div class="table-wrap" style="margin-bottom:14px">
@@ -1389,6 +1451,16 @@ async function renderCms(area) {
           </div>
         </div>
 
+        <h4 class="form-section-title">UPI Payment</h4>
+        <div style="display:flex;gap:24px;flex-wrap:wrap;margin-bottom:10px">
+          <label class="checkbox-row"><input type="checkbox" id="sUpiOn" ${s.upi_enabled === true ? 'checked' : ''} /> Enable UPI payment at checkout</label>
+        </div>
+        <div class="form-grid-2">
+          <div class="form-group"><label for="sUpiId">Business UPI ID (VPA)</label><input id="sUpiId" value="${esc(s.upi_id || '')}" placeholder="q7brothers@bank" autocomplete="off" /></div>
+          <div class="form-group"><label for="sUpiName">Payee Name (shown in the payment app)</label><input id="sUpiName" value="${esc(s.upi_payee_name || s.brand_name || 'Q7 Brothers')}" placeholder="Q7 Brothers" maxlength="80" /></div>
+        </div>
+        <p class="form-hint">Use a business/current-account UPI ID. Customers pay the fixed order amount by UPI link or QR. Check your bank statement, then mark the order as paid in Orders.</p>
+
         <div class="form-group"><label>Footer Copyright Text</label><input id="sFooter" value="${esc(s.footer_text || '')}" /></div>
 
         <div style="display:flex;justify-content:flex-end">
@@ -1438,6 +1510,9 @@ async function renderCms(area) {
       owner_title: $('sOwnerTitle').value.trim(),
       owner_bio: $('sOwnerBio').value.trim(),
       owner_image: $('sOwnerImageUrl').value.trim(),
+      upi_enabled: $('sUpiOn').checked,
+      upi_id: $('sUpiId').value.trim(),
+      upi_payee_name: $('sUpiName').value.trim(),
       footer_text: $('sFooter').value.trim()
     };
     try {

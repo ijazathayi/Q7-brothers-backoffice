@@ -130,6 +130,10 @@ export const adminApi = {
     method: 'PATCH',
     body: JSON.stringify({ status })
   }),
+  updateOrderPayment: (id, payment_status) => request(`/api/admin/orders/${id}/payment`, {
+    method: 'PATCH',
+    body: JSON.stringify({ payment_status })
+  }),
 
   // Coupons
   getCoupons: () => request('/api/admin/coupons'),
