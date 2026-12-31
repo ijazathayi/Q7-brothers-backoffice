@@ -16,7 +16,9 @@ const state = {
   coupons: [],
   banners: [],
   employees: [],
-  settings: {}
+  settings: {},
+  pendingProductChanges: new Map(),
+  sheetErrors: []
 };
 
 function esc(str) {
@@ -98,6 +100,7 @@ function readFileAsDataUrl(file) {
 const VIEW_META = {
   dashboard: ['Dashboard Overview', 'Real-time KPIs pulled from the Q7 SQLite database'],
   products: ['Products Manager', 'Add, edit, price, and publish tees & jerseys to the database'],
+  multiEdit: ['Multi Edit Sheet', 'Edit many products at once, like an Excel sheet'],
   inventory: ['Inventory Control', 'Fast inline stock updates reflected instantly on the live catalog'],
   categories: ['Categories Manager', 'Organize storefront collections and display order'],
   orders: ['Orders Manager', 'Process customer orders and update live tracking statuses'],
@@ -127,6 +130,7 @@ async function switchView(view) {
     switch (view) {
       case 'dashboard': await renderDashboard(area); break;
       case 'products': await renderProducts(area); break;
+      case 'multiEdit': await renderMultiEdit(area); break;
       case 'inventory': await renderInventory(area); break;
       case 'categories': await renderCategories(area); break;
       case 'orders': await renderOrders(area); break;
@@ -277,6 +281,7 @@ async function renderProducts(area) {
         <h3>Catalog (${state.products.length} Products)</h3>
         <div class="toolbar-row">
           <input type="search" id="prodSearch" class="search-input" placeholder="Search name or SKU..." />
+          <button class="btn-outline" id="multiEditBtn">Multi Edit</button>
           <button class="btn-gold" id="addProductBtn">+ Add New Product</button>
         </div>
       </div>
@@ -357,6 +362,351 @@ async function renderProducts(area) {
   paint();
   $('prodSearch').addEventListener('input', (e) => paint(e.target.value));
   $('addProductBtn').addEventListener('click', () => openProductModal(null));
+  $('multiEditBtn').addEventListener('click', () => switchView('multiEdit'));
+}
+
+// ==================== MULTI EDIT SHEET ====================
+
+const SHEET_COLS = [
+  { key: 'sku', label: 'SKU', type: 'text', width: 130 },
+  { key: 'name', label: 'Product Name', type: 'text', width: 230 },
+  { key: 'category', label: 'Category', type: 'text', width: 150 },
+  { key: 'price', label: 'Price', type: 'number', width: 90 },
+  { key: 'compare_price', label: 'Compare / MRP', type: 'number', width: 110 },
+  { key: 'stock_qty', label: 'Stock', type: 'number', width: 80 },
+  { key: 'low_stock_threshold', label: 'Low Stock Alert', type: 'number', width: 110 },
+  { key: 'badge', label: 'Badge', type: 'text', width: 110 },
+  { key: 'material', label: 'Material', type: 'text', width: 190 },
+  { key: 'fit', label: 'Fit', type: 'text', width: 130 },
+  { key: 'sizes', label: 'Sizes (comma separated)', type: 'text', width: 160 },
+  { key: 'colors', label: 'Colors (Name:#hex, comma separated)', type: 'text', width: 220 },
+  { key: 'description', label: 'Description', type: 'text', width: 280 },
+  { key: 'images', label: 'Images (URLs, comma separated, first = main)', type: 'text', width: 280 },
+  { key: 'active', label: 'Active', type: 'checkbox', width: 60 },
+  { key: 'featured', label: 'Featured', type: 'checkbox', width: 70 }
+];
+
+// Value of one product field as shown in the sheet.
+function sheetOriginal(p, key) {
+  switch (key) {
+    case 'category':
+      return p.category_id ? (p.category_name === 'Uncategorized' ? '' : (p.category_name || '')) : '';
+    case 'sizes':
+      return (Array.isArray(p.sizes) ? p.sizes : []).join(', ');
+    case 'colors':
+      return (Array.isArray(p.colors) ? p.colors : []).map(c => `${c.name}:${c.hex || '#111111'}`).join(', ');
+    case 'images':
+      return (Array.isArray(p.gallery) && p.gallery.length ? p.gallery : (p.image_url ? [p.image_url] : [])).join(', ');
+    case 'active':
+      return p.active !== false;
+    case 'featured':
+      return Boolean(p.featured);
+    case 'compare_price':
+      return p.compare_price === null || p.compare_price === undefined ? '' : String(p.compare_price);
+    default:
+      return p[key] === null || p[key] === undefined ? '' : String(p[key]);
+  }
+}
+
+async function renderMultiEdit(area) {
+  const [prodRes, catRes] = await Promise.all([adminApi.getProducts(), adminApi.getCategories()]);
+  state.products = prodRes.products || [];
+  state.categories = catRes.categories || [];
+  const pending = state.pendingProductChanges;
+
+  // Remove unsaved changes for products that no longer exist.
+  for (const id of [...pending.keys()]) {
+    if (!state.products.some(p => p.id === id)) pending.delete(id);
+  }
+
+  area.innerHTML = `
+    <div class="panel-card">
+      <div class="panel-head">
+        <div>
+          <h3>Multi Edit Sheet <span class="pill gold">${state.products.length} Products</span></h3>
+          <p class="sheet-hint">Change any cell for any product. You can also paste a column or a block copied from Excel. Only changed cells are saved. Check the changed cells, then click Save All Changes.</p>
+        </div>
+        <div class="toolbar-row">
+          <input type="search" id="sheetSearch" class="search-input" placeholder="Search name, SKU or category..." />
+          <button class="btn-outline" id="sheetDiscardBtn">Discard Changes</button>
+          <button class="btn-outline" id="sheetBackBtn">Back to Products</button>
+          <button class="btn-gold" id="sheetSaveBtn">Save All Changes</button>
+        </div>
+      </div>
+      <div id="sheetErrors"></div>
+      <div class="sheet-status" id="sheetStatus"></div>
+      <div class="sheet-wrap">
+        <table class="sheet-table" id="sheetTable">
+          <thead>
+            <tr>
+              <th class="sheet-sticky-col sheet-row-num">#</th>
+              ${SHEET_COLS.map(c => `<th style="min-width:${c.width}px">${esc(c.label)}</th>`).join('')}
+            </tr>
+          </thead>
+          <tbody id="sheetBody"></tbody>
+        </table>
+      </div>
+    </div>
+  `;
+
+  if (state.sheetErrors.length) {
+    $('sheetErrors').innerHTML = `
+      <div class="error-box sheet-errors">
+        <strong>${state.sheetErrors.length} row problem(s). These rows were not saved. Fix them and save again.</strong>
+        <ul>${state.sheetErrors.map(e => `<li>${esc(e)}</li>`).join('')}</ul>
+      </div>
+    `;
+  }
+
+  const originalOf = (p, key) => sheetOriginal(p, key);
+  const sameAsOriginal = (p, key, val) => {
+    const orig = originalOf(p, key);
+    if (typeof orig === 'boolean') return Boolean(val) === orig;
+    return String(val ?? '') === String(orig ?? '');
+  };
+
+  const updateStatus = () => {
+    let cells = 0;
+    for (const map of pending.values()) cells += Object.keys(map).length;
+    const status = $('sheetStatus');
+    if (!status) return;
+    status.textContent = pending.size
+      ? `${pending.size} product(s) changed, ${cells} cell(s) changed. Click Save All Changes to write to the database.`
+      : 'No unsaved changes.';
+    status.classList.toggle('has-changes', pending.size > 0);
+    const saveBtn = $('sheetSaveBtn');
+    if (saveBtn) {
+      saveBtn.textContent = pending.size ? `Save All Changes (${pending.size})` : 'Save All Changes';
+      saveBtn.disabled = pending.size === 0;
+    }
+  };
+
+  const paintRows = () => {
+    const q = String($('sheetSearch').value || '').trim().toLowerCase();
+    const list = state.products.filter(p =>
+      !q || String(p.name || '').toLowerCase().includes(q) || String(p.sku || '').toLowerCase().includes(q) || String(p.category_name || '').toLowerCase().includes(q)
+    );
+    $('sheetBody').innerHTML = list.map((p, rowIdx) => {
+      const rowChanges = pending.get(p.id) || {};
+      const cells = SHEET_COLS.map((c, colIdx) => {
+        const field = c.key;
+        const hasChange = Object.prototype.hasOwnProperty.call(rowChanges, field);
+        const attrs = `data-prod="${p.id}" data-field="${field}" data-row="${rowIdx}" data-col="${colIdx}"`;
+        if (c.type === 'checkbox') {
+          const checked = hasChange ? Boolean(rowChanges[field]) : Boolean(originalOf(p, field));
+          return `<td class="sheet-cell sheet-cell-center"><input type="checkbox" class="sheet-check${hasChange ? ' cell-dirty' : ''}" ${attrs} ${checked ? 'checked' : ''} /></td>`;
+        }
+        const val = hasChange ? rowChanges[field] : originalOf(p, field);
+        const type = c.type === 'number' ? 'number" step="0.01" min="0' : 'text';
+        return `<td class="sheet-cell"><input type="${type}" class="sheet-input${hasChange ? ' cell-dirty' : ''}" ${attrs} value="${esc(String(val))}" title="${esc(String(val))}" autocomplete="off" spellcheck="false" /></td>`;
+      }).join('');
+      return `<tr class="${pending.has(p.id) ? 'row-dirty' : ''}">
+        <td class="sheet-sticky-col sheet-row-num">${rowIdx + 1}<span class="sheet-row-dot" title="This row has unsaved changes"></span></td>
+        ${cells}
+      </tr>`;
+    }).join('') || `<tr><td colspan="${SHEET_COLS.length + 1}" class="sheet-empty">No products found.</td></tr>`;
+  };
+
+  const onEdit = (input) => {
+    const prod = state.products.find(p => p.id === Number(input.dataset.prod));
+    if (!prod) return;
+    const key = input.dataset.field;
+    const raw = input.type === 'checkbox' ? input.checked : input.value;
+    const map = pending.get(prod.id) || {};
+    const dirty = !sameAsOriginal(prod, key, raw);
+    if (dirty) map[key] = raw; else delete map[key];
+    if (Object.keys(map).length) pending.set(prod.id, map); else pending.delete(prod.id);
+    input.classList.toggle('cell-dirty', dirty);
+    if (input.type !== 'checkbox') input.title = input.value;
+    const tr = input.closest('tr');
+    if (tr) tr.classList.toggle('row-dirty', pending.has(prod.id));
+    updateStatus();
+  };
+
+  paintRows();
+
+  const body = $('sheetBody');
+  body.addEventListener('input', (e) => {
+    const input = e.target.closest('.sheet-input, .sheet-check');
+    if (input) onEdit(input);
+  });
+  body.addEventListener('change', (e) => {
+    const input = e.target.closest('.sheet-check');
+    if (input) onEdit(input);
+  });
+
+  // Enter moves to the same column in the next row, like Excel.
+  body.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    const input = e.target.closest('.sheet-input, .sheet-check');
+    if (!input) return;
+    e.preventDefault();
+    const next = body.querySelector(`[data-row="${Number(input.dataset.row) + 1}"][data-col="${input.dataset.col}"]`);
+    if (next) { next.focus(); if (next.select) next.select(); }
+  });
+
+  // Paste a column or a block copied from Excel. Values fill down and right from the cell.
+  body.addEventListener('paste', (e) => {
+    const target = e.target.closest('.sheet-input, .sheet-check');
+    if (!target) return;
+    const text = (e.clipboardData || window.clipboardData).getData('text/plain') || '';
+    if (!/[\t\r\n]/.test(text)) return;
+    e.preventDefault();
+    const startRow = Number(target.dataset.row);
+    const startCol = Number(target.dataset.col);
+    const lines = text.replace(/\r/g, '').split('\n');
+    if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
+    const rows = [...body.querySelectorAll('tr')];
+    let filled = 0;
+    lines.forEach((line, r) => {
+      line.split('\t').forEach((cellText, c) => {
+        const rowEl = rows[startRow + r];
+        if (!rowEl) return;
+        const input = rowEl.querySelector(`[data-col="${startCol + c}"]`);
+        if (!input) return;
+        const val = cellText.trim();
+        if (input.type === 'checkbox') {
+          const low = val.toLowerCase();
+          if (['1', 'true', 'yes', 'y', 'active', 'featured', 'on'].includes(low)) input.checked = true;
+          else if (['0', 'false', 'no', 'n', 'hidden', 'off', ''].includes(low)) input.checked = false;
+          else return;
+        } else {
+          input.value = val;
+        }
+        onEdit(input);
+        filled += 1;
+      });
+    });
+    if (filled) toast(`${filled} cell(s) pasted. They are not saved yet.`, 'info');
+  });
+
+  $('sheetSearch').addEventListener('input', paintRows);
+
+  $('sheetDiscardBtn').addEventListener('click', async () => {
+    if (!pending.size) { toast('No changes to discard', 'info'); return; }
+    if (!confirm('Discard all unsaved changes in the Multi Edit sheet?')) return;
+    pending.clear();
+    state.sheetErrors = [];
+    await renderMultiEdit($('contentArea'));
+  });
+
+  $('sheetBackBtn').addEventListener('click', () => {
+    if (pending.size && !confirm('You have unsaved changes. Leave the Multi Edit sheet and lose them?')) return;
+    pending.clear();
+    state.sheetErrors = [];
+    switchView('products');
+  });
+
+  $('sheetSaveBtn').addEventListener('click', async () => {
+    if (!pending.size) return;
+    const btn = $('sheetSaveBtn');
+    btn.disabled = true;
+    btn.textContent = 'Saving...';
+    const errors = [];
+    const createdCats = [];
+    let saved = 0;
+
+    for (const id of [...pending.keys()]) {
+      const prod = state.products.find(p => p.id === id);
+      const map = pending.get(id);
+      if (!prod || !map) { pending.delete(id); continue; }
+      const payload = {};
+      let bad = false;
+      const fail = (msg) => { errors.push(`"${prod.name || prod.sku}": ${msg}`); bad = true; };
+
+      for (const [key, raw] of Object.entries(map)) {
+        const text = typeof raw === 'string' ? raw.trim() : raw;
+        if (key === 'sku') {
+          const v = String(text).toUpperCase();
+          if (!v) fail('SKU cannot be empty'); else payload.sku = v;
+        } else if (key === 'name') {
+          if (!String(text)) fail('product name cannot be empty'); else payload.name = String(text);
+        } else if (key === 'category') {
+          payload._category = String(text);
+        } else if (key === 'price' || key === 'compare_price' || key === 'stock_qty' || key === 'low_stock_threshold') {
+          const label = key === 'compare_price' ? 'compare / MRP' : key === 'low_stock_threshold' ? 'low stock alert' : key;
+          if (key === 'compare_price' && (text === '' || text === null)) { payload.compare_price = null; continue; }
+          if (text === '') { fail(`${label} is required`); continue; }
+          const n = Number(text);
+          if (!Number.isFinite(n) || n < 0) { fail(`${label} must be 0 or more`); continue; }
+          if ((key === 'stock_qty' || key === 'low_stock_threshold') && !Number.isInteger(n)) { fail(`${label} must be a whole number`); continue; }
+          payload[key] = n;
+        } else if (key === 'badge') {
+          payload.badge = String(text).toUpperCase();
+        } else if (key === 'material' || key === 'fit') {
+          if (!String(text)) fail(`${key} cannot be empty`); else payload[key] = String(text);
+        } else if (key === 'sizes') {
+          payload.sizes = [...new Set(String(text).split(',').map(s => s.trim().toUpperCase()).filter(Boolean))];
+        } else if (key === 'colors') {
+          const colors = [];
+          for (const part of String(text).split(',')) {
+            const item = part.trim();
+            if (!item) continue;
+            const idx = item.indexOf(':');
+            const name = (idx === -1 ? item : item.slice(0, idx)).trim();
+            let hex = idx === -1 ? '' : item.slice(idx + 1).trim();
+            if (!name) continue;
+            if (!/^#[0-9a-f]{6}$/i.test(hex)) hex = hex ? `#${hex.replace(/[^0-9a-f]/gi, '').padEnd(6, '0').slice(0, 6)}` : '#111111';
+            colors.push({ name, hex });
+          }
+          payload.colors = colors;
+        } else if (key === 'description') {
+          payload.description = String(text);
+        } else if (key === 'images') {
+          const gallery = String(text).split(/[,\n]/).map(u => u.trim()).filter(Boolean);
+          payload.gallery = gallery;
+          payload.image_url = gallery[0] || '';
+        } else if (key === 'active' || key === 'featured') {
+          payload[key] = Boolean(raw);
+        }
+      }
+      if (bad) continue;
+
+      // Turn the category name into a category id. A new name makes a new category.
+      if (payload._category !== undefined) {
+        const catName = payload._category;
+        if (!catName) {
+          payload.category_id = null;
+        } else {
+          let cat = state.categories.find(c => String(c.name).toLowerCase() === catName.toLowerCase());
+          if (!cat) {
+            try {
+              const res = await adminApi.createCategory({ name: catName, active: true });
+              cat = res && res.category ? res.category : null;
+              if (cat) { state.categories.push(cat); createdCats.push(catName); }
+            } catch (err) {
+              fail(`category "${catName}" could not be created: ${err.message}`);
+            }
+          }
+          if (cat) payload.category_id = cat.id;
+        }
+        delete payload._category;
+      }
+      if (bad) continue;
+      if (!Object.keys(payload).length) { pending.delete(id); continue; }
+
+      try {
+        const res = await adminApi.updateProduct(id, payload);
+        if (res && res.product) {
+          const idx = state.products.findIndex(p => p.id === id);
+          if (idx !== -1) state.products[idx] = res.product;
+        }
+        pending.delete(id);
+        saved += 1;
+      } catch (err) {
+        fail(err.message);
+      }
+    }
+
+    state.sheetErrors = errors;
+    if (saved) toast(`Saved ${saved} product(s) to the database`, 'success');
+    if (createdCats.length) toast(`New category added: ${[...new Set(createdCats)].join(', ')}`, 'success');
+    if (errors.length) toast(`${errors.length} problem(s). Some rows were not saved.`, 'error');
+    if (!saved && !errors.length) toast('No changes to save', 'info');
+    await renderMultiEdit($('contentArea'));
+  });
+
+  updateStatus();
 }
 
 // Single-field combo: click to see saved values, or type a new value.
@@ -1296,39 +1646,112 @@ function couponDiscountText(c) {
   return text;
 }
 
+function couponRulesText(c) {
+  const tags = [];
+  if (c.first_order_only) tags.push('First order only');
+  if (c.min_items > 0) tags.push(`Min ${c.min_items} item(s)`);
+  if (c.per_customer_limit) tags.push(`${c.per_customer_limit} per customer`);
+  if (c.applies_to === 'categories') tags.push(`${(c.category_ids || []).length} category(s)`);
+  if (c.applies_to === 'products') tags.push(`${(c.product_ids || []).length} product(s)`);
+  if (c.show_on_storefront === false) tags.push('Hidden from storefront');
+  return tags.length
+    ? tags.map(t => `<span class="pill gray" style="margin:0 4px 4px 0">${esc(t)}</span>`).join('')
+    : '<span style="color:var(--text-muted)">All products</span>';
+}
+
 function openCouponModal(area, coupon) {
   const isEdit = !!coupon;
-  const c = coupon || { type: 'percent', value: '', min_order: 0, max_discount: '', tiers: [], max_uses: '', expires_at: '' };
+  const c = coupon || {
+    type: 'percent', value: '', min_order: 0, max_discount: '', tiers: [], max_uses: '', expires_at: '',
+    starts_at: '', title: '', description: '', notes: '', per_customer_limit: '', first_order_only: false,
+    min_items: 0, applies_to: 'all', category_ids: [], product_ids: [], show_on_storefront: true, priority: 0
+  };
   const tiers = Array.isArray(c.tiers) ? c.tiers : [];
   const exp = c.expires_at ? String(c.expires_at).slice(0, 10) : '';
+  const startDate = c.starts_at ? String(c.starts_at).slice(0, 10) : '';
   const val = c.value !== '' && c.value !== 0 && c.value !== undefined && c.value !== null ? c.value : '';
+  const catIds = new Set((c.category_ids || []).map(Number));
+  const prodIds = new Set((c.product_ids || []).map(Number));
+  const categories = state.categories || [];
+  const products = state.products || [];
 
   openModal(`
     <h3>${isEdit ? `Edit Coupon ${esc(c.code)}` : 'Create Promo Coupon'}</h3>
     <form id="couponForm" class="stack-form">
-      <div class="form-grid-2">
-        <div class="form-group"><label>Code *</label><input id="cpCode" placeholder="Q7DROP20" value="${esc(isEdit ? c.code : '')}" ${isEdit ? 'disabled' : 'required'} /></div>
-        <div class="form-group"><label>Discount Type</label>
-          <select id="cpType">
-            <option value="percent">Percent (%)</option>
-            <option value="fixed">Fixed Amount (₹)</option>
-            <option value="shipping">Free Shipping</option>
-          </select>
+      <div class="cp-section">
+        <h4 class="cp-section-title">Basic details</h4>
+        <div class="form-grid-2">
+          <div class="form-group"><label>Code *</label><input id="cpCode" placeholder="Q7DROP20" value="${esc(isEdit ? c.code : '')}" ${isEdit ? 'disabled' : 'required'} /></div>
+          <div class="form-group"><label>Internal title (only in back office)</label><input id="cpTitle" maxlength="80" placeholder="Diwali Sale" value="${esc(c.title || '')}" /></div>
+        </div>
+        <div class="form-grid-3">
+          <div class="form-group"><label>Discount Type</label>
+            <select id="cpType">
+              <option value="percent">Percent (%)</option>
+              <option value="fixed">Fixed Amount (₹)</option>
+              <option value="shipping">Free Shipping</option>
+            </select>
+          </div>
+          <div class="form-group" id="cpValGroup"><label id="cpValLabel">Percent off *</label><input type="number" id="cpVal" min="0" step="0.01" value="${esc(val)}" /></div>
+          <div class="form-group" id="cpCapGroup"><label>Max Discount (₹, 0 = no cap)</label><input type="number" id="cpCap" min="0" step="0.01" value="${esc(c.max_discount ?? 0)}" /></div>
         </div>
       </div>
-      <div class="form-grid-3">
-        <div class="form-group" id="cpValGroup"><label id="cpValLabel">Percent off *</label><input type="number" id="cpVal" min="0" step="0.01" value="${esc(val)}" /></div>
-        <div class="form-group"><label>Min Order (₹)</label><input type="number" id="cpMin" min="0" step="0.01" value="${esc(c.min_order ?? 0)}" /></div>
-        <div class="form-group" id="cpCapGroup"><label>Max Discount (₹, 0 = no cap)</label><input type="number" id="cpCap" min="0" step="0.01" value="${esc(c.max_discount ?? 0)}" /></div>
-        <div class="form-group"><label>Total Uses (0 = no limit)</label><input type="number" id="cpMaxUses" min="0" value="${esc(c.max_uses ?? 0)}" /></div>
-        <div class="form-group"><label>Expiry Date</label><input type="date" id="cpExp" value="${esc(exp)}" /></div>
+
+      <div class="cp-section">
+        <h4 class="cp-section-title">Order value and usage limits</h4>
+        <p class="cp-help">Leave a limit as 0 if you do not want a limit.</p>
+        <div class="form-grid-3">
+          <div class="form-group"><label>Min Order (₹)</label><input type="number" id="cpMin" min="0" step="0.01" value="${esc(c.min_order ?? 0)}" /></div>
+          <div class="form-group"><label>Min Items in cart</label><input type="number" id="cpMinItems" min="0" value="${esc(c.min_items ?? 0)}" /></div>
+          <div class="form-group"><label>Total Uses (0 = no limit)</label><input type="number" id="cpMaxUses" min="0" value="${esc(c.max_uses ?? 0)}" /></div>
+          <div class="form-group"><label>Uses per customer (0 = no limit)</label><input type="number" id="cpPerCustomer" min="0" value="${esc(c.per_customer_limit ?? 0)}" /></div>
+          <div class="form-group"><label>Start Date</label><input type="date" id="cpStart" value="${esc(startDate)}" /></div>
+          <div class="form-group"><label>Expiry Date</label><input type="date" id="cpExp" value="${esc(exp)}" /></div>
+        </div>
+        <label class="checkbox-row"><input type="checkbox" id="cpFirstOrder" ${c.first_order_only ? 'checked' : ''} /> First order only (customer has no other order)</label>
       </div>
-      <div id="cpTiersGroup">
-        <label style="display:block;margin-bottom:6px;font-weight:600">Spend more, get more (optional slabs)</label>
-        <p style="margin:0 0 8px;color:var(--text-muted);font-size:12px">Example: 10% on ₹599, then 20% on ₹999 and 30% on ₹1499. The best matching slab is used.</p>
+
+      <div class="cp-section" id="cpTiersGroup">
+        <h4 class="cp-section-title">Spend more, get more (optional slabs)</h4>
+        <p class="cp-help">Example: 10% on ₹599, then 20% on ₹999 and 30% on ₹1499. The best matching slab is used.</p>
         <div id="cpTiers"></div>
         <button type="button" class="btn-outline btn-sm" id="cpAddTier">+ Add Slab</button>
       </div>
+
+      <div class="cp-section">
+        <h4 class="cp-section-title">Where it applies</h4>
+        <p class="cp-help">"All products" gives the discount on the full cart. Selected categories or products give the discount only on the matching items. The minimum order and slabs then use only those items.</p>
+        <div class="form-grid-2">
+          <div class="form-group"><label>Applies to</label>
+            <select id="cpApplies">
+              <option value="all">All products</option>
+              <option value="categories">Selected categories</option>
+              <option value="products">Selected products</option>
+            </select>
+          </div>
+        </div>
+        <div class="cp-check-list hidden" id="cpCategories">
+          ${categories.map(cat => `<label class="checkbox-row"><input type="checkbox" class="cp-cat" value="${cat.id}" ${catIds.has(Number(cat.id)) ? 'checked' : ''} /> ${esc(cat.name)}</label>`).join('') || '<span class="cp-help">No categories yet.</span>'}
+        </div>
+        <div class="cp-check-list hidden" id="cpProducts">
+          ${products.map(p => `<label class="checkbox-row"><input type="checkbox" class="cp-prod" value="${p.id}" ${prodIds.has(Number(p.id)) ? 'checked' : ''} /> ${esc(p.name)} <span style="color:var(--text-muted)">(${esc(p.sku)})</span></label>`).join('') || '<span class="cp-help">No products yet.</span>'}
+        </div>
+      </div>
+
+      <div class="cp-section">
+        <h4 class="cp-section-title">Storefront display</h4>
+        <div class="form-grid-2">
+          <div class="form-group"><label>Display priority (higher shows first)</label><input type="number" id="cpPriority" value="${esc(c.priority ?? 0)}" /></div>
+        </div>
+        <label class="checkbox-row"><input type="checkbox" id="cpShowStorefront" ${c.show_on_storefront !== false ? 'checked' : ''} /> Show this coupon in the storefront promo strip</label>
+      </div>
+
+      <div class="cp-section">
+        <h4 class="cp-section-title">Customer note and internal note</h4>
+        <div class="form-group"><label>Customer note (shown in the cart with the applied code)</label><textarea id="cpDesc" rows="2" maxlength="300" placeholder="Example: Valid on full price t-shirts only.">${esc(c.description || '')}</textarea></div>
+        <div class="form-group"><label>Internal note (only in back office)</label><textarea id="cpNotes" rows="2" maxlength="500" placeholder="Example: Approved for Instagram campaign.">${esc(c.notes || '')}</textarea></div>
+      </div>
+
       <div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap">
         <button type="button" class="btn-outline" id="cpCancel">Cancel</button>
         <button type="submit" class="btn-gold">${isEdit ? 'Save Changes' : 'Save Coupon to DB'}</button>
@@ -1363,17 +1786,43 @@ function openCouponModal(area, coupon) {
   syncType();
   $('cpType').addEventListener('change', syncType);
 
+  $('cpApplies').value = c.applies_to || 'all';
+  function syncApplies() {
+    const mode = $('cpApplies').value;
+    $('cpCategories').classList.toggle('hidden', mode !== 'categories');
+    $('cpProducts').classList.toggle('hidden', mode !== 'products');
+  }
+  syncApplies();
+  $('cpApplies').addEventListener('change', syncApplies);
+
   $('cpCancel').addEventListener('click', closeModal);
   $('couponForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const type = $('cpType').value;
+    const appliesTo = $('cpApplies').value;
+    const categoryIds = appliesTo === 'categories' ? [...document.querySelectorAll('.cp-cat:checked')].map(x => Number(x.value)) : [];
+    const productIds = appliesTo === 'products' ? [...document.querySelectorAll('.cp-prod:checked')].map(x => Number(x.value)) : [];
+    if (appliesTo === 'categories' && !categoryIds.length) { toast('Pick at least one category.', 'error'); return; }
+    if (appliesTo === 'products' && !productIds.length) { toast('Pick at least one product.', 'error'); return; }
     const payload = {
       type,
       value: type === 'shipping' ? 0 : Number($('cpVal').value),
       min_order: Number($('cpMin').value || 0),
       max_discount: type === 'percent' ? Number($('cpCap').value || 0) : 0,
       max_uses: Number($('cpMaxUses').value || 0),
-      expires_at: $('cpExp').value || null
+      starts_at: $('cpStart').value || null,
+      expires_at: $('cpExp').value || null,
+      title: $('cpTitle').value.trim(),
+      description: $('cpDesc').value.trim(),
+      notes: $('cpNotes').value.trim(),
+      per_customer_limit: Number($('cpPerCustomer').value || 0),
+      first_order_only: $('cpFirstOrder').checked,
+      min_items: Number($('cpMinItems').value || 0),
+      applies_to: appliesTo,
+      category_ids: categoryIds,
+      product_ids: productIds,
+      show_on_storefront: $('cpShowStorefront').checked,
+      priority: Number($('cpPriority').value || 0)
     };
     if (type === 'percent') {
       payload.tiers = [];
@@ -1406,8 +1855,14 @@ function openCouponModal(area, coupon) {
 }
 
 async function renderCoupons(area) {
-  const { coupons } = await adminApi.getCoupons();
-  state.coupons = coupons || [];
+  const [couponRes, catRes, prodRes] = await Promise.all([
+    adminApi.getCoupons(),
+    adminApi.getCategories(),
+    adminApi.getProducts()
+  ]);
+  state.coupons = couponRes.coupons || [];
+  state.categories = catRes.categories || [];
+  state.products = prodRes.products || [];
 
   area.innerHTML = `
     <div class="panel-card">
@@ -1417,15 +1872,16 @@ async function renderCoupons(area) {
       </div>
       <div class="table-wrap">
         <table class="data-table">
-          <thead><tr><th>Code</th><th>Discount</th><th>Min Order</th><th>Used</th><th>Expires</th><th>Status</th><th>Actions</th></tr></thead>
+          <thead><tr><th>Code</th><th>Discount</th><th>Rules</th><th>Min Order</th><th>Used</th><th>Valid</th><th>Status</th><th>Actions</th></tr></thead>
           <tbody>
             ${state.coupons.map(c => `
               <tr>
-                <td><strong style="color:var(--gold-bright)">${esc(c.code)}</strong></td>
+                <td><strong style="color:var(--gold-bright)">${esc(c.code)}</strong>${c.title ? `<div style="font-size:11.5px;color:var(--text-muted)">${esc(c.title)}</div>` : ''}</td>
                 <td>${couponDiscountText(c)}</td>
+                <td>${couponRulesText(c)}</td>
                 <td>${money(c.min_order)}</td>
                 <td>${c.used_count}${c.max_uses ? ` / ${c.max_uses}` : ''}</td>
-                <td>${esc(c.expires_at || 'Never')}</td>
+                <td style="font-size:12px">${esc(c.starts_at || 'Now')} → ${esc(c.expires_at || 'Never')}</td>
                 <td><span class="pill ${c.active ? 'green' : 'gray'}">${c.active ? 'Active' : 'Paused'}</span></td>
                 <td>
                   <div style="display:flex;gap:6px;flex-wrap:wrap">
