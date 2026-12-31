@@ -1285,6 +1285,126 @@ async function renderOrders(area) {
 
 // ==================== COUPONS ====================
 
+function couponDiscountText(c) {
+  if (c.type === 'shipping') return 'Free shipping';
+  if (c.type === 'fixed') return money(c.value);
+  let text = `${esc(c.value)}%`;
+  if (Number(c.max_discount) > 0) text += ` <span style="color:var(--text-muted)">(max ${money(c.max_discount)})</span>`;
+  if (Array.isArray(c.tiers) && c.tiers.length) {
+    text += `<div style="color:var(--text-muted);font-size:12px">${c.tiers.map(t => `${money(t.min_order)}+ → ${esc(t.percent)}%`).join(', ')}</div>`;
+  }
+  return text;
+}
+
+function openCouponModal(area, coupon) {
+  const isEdit = !!coupon;
+  const c = coupon || { type: 'percent', value: '', min_order: 0, max_discount: '', tiers: [], max_uses: '', expires_at: '' };
+  const tiers = Array.isArray(c.tiers) ? c.tiers : [];
+  const exp = c.expires_at ? String(c.expires_at).slice(0, 10) : '';
+  const val = c.value !== '' && c.value !== 0 && c.value !== undefined && c.value !== null ? c.value : '';
+
+  openModal(`
+    <h3>${isEdit ? `Edit Coupon ${esc(c.code)}` : 'Create Promo Coupon'}</h3>
+    <form id="couponForm" class="stack-form">
+      <div class="form-grid-2">
+        <div class="form-group"><label>Code *</label><input id="cpCode" placeholder="Q7DROP20" value="${esc(isEdit ? c.code : '')}" ${isEdit ? 'disabled' : 'required'} /></div>
+        <div class="form-group"><label>Discount Type</label>
+          <select id="cpType">
+            <option value="percent">Percent (%)</option>
+            <option value="fixed">Fixed Amount (₹)</option>
+            <option value="shipping">Free Shipping</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-grid-3">
+        <div class="form-group" id="cpValGroup"><label id="cpValLabel">Percent off *</label><input type="number" id="cpVal" min="0" step="0.01" value="${esc(val)}" /></div>
+        <div class="form-group"><label>Min Order (₹)</label><input type="number" id="cpMin" min="0" step="0.01" value="${esc(c.min_order ?? 0)}" /></div>
+        <div class="form-group" id="cpCapGroup"><label>Max Discount (₹, 0 = no cap)</label><input type="number" id="cpCap" min="0" step="0.01" value="${esc(c.max_discount ?? 0)}" /></div>
+        <div class="form-group"><label>Total Uses (0 = no limit)</label><input type="number" id="cpMaxUses" min="0" value="${esc(c.max_uses ?? 0)}" /></div>
+        <div class="form-group"><label>Expiry Date</label><input type="date" id="cpExp" value="${esc(exp)}" /></div>
+      </div>
+      <div id="cpTiersGroup">
+        <label style="display:block;margin-bottom:6px;font-weight:600">Spend more, get more (optional slabs)</label>
+        <p style="margin:0 0 8px;color:var(--text-muted);font-size:12px">Example: 10% on ₹599, then 20% on ₹999 and 30% on ₹1499. The best matching slab is used.</p>
+        <div id="cpTiers"></div>
+        <button type="button" class="btn-outline btn-sm" id="cpAddTier">+ Add Slab</button>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap">
+        <button type="button" class="btn-outline" id="cpCancel">Cancel</button>
+        <button type="submit" class="btn-gold">${isEdit ? 'Save Changes' : 'Save Coupon to DB'}</button>
+      </div>
+    </form>
+  `);
+
+  const tiersWrap = $('cpTiers');
+  function addTierRow(t = {}) {
+    const row = document.createElement('div');
+    row.className = 'form-grid-2 tier-row';
+    row.style.marginBottom = '8px';
+    row.innerHTML = `
+      <div class="form-group"><label>Order value (₹) or more</label><input type="number" class="tier-min" min="0" step="0.01" placeholder="999" value="${esc(t.min_order ?? '')}" /></div>
+      <div class="form-group"><label>Percent off</label><div style="display:flex;gap:8px;align-items:center"><input type="number" class="tier-pct" min="1" max="100" step="0.01" placeholder="20" value="${esc(t.percent ?? '')}" /><button type="button" class="btn-danger tier-remove">Remove</button></div></div>
+    `;
+    row.querySelector('.tier-remove').addEventListener('click', () => row.remove());
+    tiersWrap.appendChild(row);
+  }
+  tiers.forEach(addTierRow);
+  $('cpAddTier').addEventListener('click', () => addTierRow());
+
+  $('cpType').value = c.type || 'percent';
+  function syncType() {
+    const type = $('cpType').value;
+    $('cpValGroup').style.display = type === 'shipping' ? 'none' : '';
+    $('cpValLabel').textContent = type === 'percent' ? 'Percent off *' : 'Amount off (₹) *';
+    $('cpVal').max = type === 'percent' ? '100' : '';
+    $('cpCapGroup').style.display = type === 'percent' ? '' : 'none';
+    $('cpTiersGroup').style.display = type === 'percent' ? '' : 'none';
+  }
+  syncType();
+  $('cpType').addEventListener('change', syncType);
+
+  $('cpCancel').addEventListener('click', closeModal);
+  $('couponForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const type = $('cpType').value;
+    const payload = {
+      type,
+      value: type === 'shipping' ? 0 : Number($('cpVal').value),
+      min_order: Number($('cpMin').value || 0),
+      max_discount: type === 'percent' ? Number($('cpCap').value || 0) : 0,
+      max_uses: Number($('cpMaxUses').value || 0),
+      expires_at: $('cpExp').value || null
+    };
+    if (type === 'percent') {
+      payload.tiers = [];
+      for (const row of tiersWrap.querySelectorAll('.tier-row')) {
+        const minRaw = row.querySelector('.tier-min').value.trim();
+        const pctRaw = row.querySelector('.tier-pct').value.trim();
+        if (minRaw === '' && pctRaw === '') continue;
+        if (minRaw === '' || pctRaw === '') {
+          toast('Fill both fields for each slab, or remove the empty slab.', 'error');
+          return;
+        }
+        payload.tiers.push({ min_order: Number(minRaw), percent: Number(pctRaw) });
+      }
+    }
+    try {
+      if (isEdit) {
+        await adminApi.updateCoupon(c.id, payload);
+        toast('Coupon updated in database', 'success');
+      } else {
+        payload.code = $('cpCode').value.trim().toUpperCase();
+        await adminApi.createCoupon(payload);
+        toast('Coupon saved to database', 'success');
+      }
+      closeModal();
+      renderCoupons(area);
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  });
+}
+
 async function renderCoupons(area) {
   const { coupons } = await adminApi.getCoupons();
   state.coupons = coupons || [];
@@ -1302,13 +1422,14 @@ async function renderCoupons(area) {
             ${state.coupons.map(c => `
               <tr>
                 <td><strong style="color:var(--gold-bright)">${esc(c.code)}</strong></td>
-                <td>${c.type === 'percent' ? `${c.value}%` : money(c.value)}</td>
+                <td>${couponDiscountText(c)}</td>
                 <td>${money(c.min_order)}</td>
                 <td>${c.used_count}${c.max_uses ? ` / ${c.max_uses}` : ''}</td>
                 <td>${esc(c.expires_at || 'Never')}</td>
                 <td><span class="pill ${c.active ? 'green' : 'gray'}">${c.active ? 'Active' : 'Paused'}</span></td>
                 <td>
-                  <div style="display:flex;gap:6px">
+                  <div style="display:flex;gap:6px;flex-wrap:wrap">
+                    <button class="btn-outline btn-sm" data-edit-coupon="${c.id}">Edit</button>
                     <button class="btn-outline btn-sm" data-toggle-coupon="${c.id}" data-active="${c.active}">${c.active ? 'Pause' : 'Enable'}</button>
                     <button class="btn-danger" data-del-coupon="${c.id}">Delete</button>
                   </div>
@@ -1321,42 +1442,12 @@ async function renderCoupons(area) {
     </div>
   `;
 
-  $('addCouponBtn').addEventListener('click', () => {
-    openModal(`
-      <h3>Create Promo Coupon</h3>
-      <form id="couponForm" class="stack-form">
-        <div class="form-grid-2">
-          <div class="form-group"><label>Code *</label><input id="cpCode" placeholder="Q7DROP20" required /></div>
-          <div class="form-group"><label>Type</label><select id="cpType"><option value="percent">Percent (%)</option><option value="fixed">Fixed Amount</option></select></div>
-        </div>
-        <div class="form-grid-3">
-          <div class="form-group"><label>Value *</label><input type="number" id="cpVal" min="1" required /></div>
-          <div class="form-group"><label>Min Order</label><input type="number" id="cpMin" min="0" value="0" /></div>
-          <div class="form-group"><label>Expiry Date</label><input type="date" id="cpExp" /></div>
-        </div>
-        <div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap">
-          <button type="button" class="btn-outline" id="cpCancel">Cancel</button>
-          <button type="submit" class="btn-gold">Save Coupon to DB</button>
-        </div>
-      </form>
-    `);
-    $('cpCancel').addEventListener('click', closeModal);
-    $('couponForm').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      try {
-        await adminApi.createCoupon({
-          code: $('cpCode').value.trim().toUpperCase(),
-          type: $('cpType').value,
-          value: Number($('cpVal').value),
-          min_order: Number($('cpMin').value),
-          expires_at: $('cpExp').value || null
-        });
-        toast('Coupon saved to database', 'success');
-        closeModal();
-        renderCoupons(area);
-      } catch (err) {
-        toast(err.message, 'error');
-      }
+  $('addCouponBtn').addEventListener('click', () => openCouponModal(area, null));
+
+  area.querySelectorAll('[data-edit-coupon]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const c = state.coupons.find(x => String(x.id) === String(btn.dataset.editCoupon));
+      if (c) openCouponModal(area, c);
     });
   });
 
