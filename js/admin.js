@@ -18,7 +18,8 @@ const state = {
   employees: [],
   settings: {},
   pendingProductChanges: new Map(),
-  sheetErrors: []
+  sheetErrors: [],
+  ordersTab: 'all'
 };
 
 function esc(str) {
@@ -1387,7 +1388,7 @@ async function renderOrders(area) {
     { key: 'cancelled', label: 'Cancelled' },
     { key: 'payment_pending', label: 'Payment Pending' }
   ];
-  let activeTab = 'all';
+  let activeTab = state.ordersTab || 'all';
 
   area.innerHTML = `
     <div class="panel-card">
@@ -1419,7 +1420,7 @@ async function renderOrders(area) {
       </button>
     `).join('');
     $('orderTabs').querySelectorAll('[data-order-tab]').forEach(btn => {
-      btn.addEventListener('click', () => { activeTab = btn.dataset.orderTab; renderTabs(); paint(); });
+      btn.addEventListener('click', () => { activeTab = btn.dataset.orderTab; state.ordersTab = activeTab; renderTabs(); paint(); });
     });
   };
 
@@ -2470,9 +2471,77 @@ async function renderLogs(area) {
   `;
 }
 
+// ==================== LIVE ORDER UPDATES ====================
+// The backend sends a live event when an order is placed or changed.
+// The Back Office then updates the pending badge and refreshes the open view.
+let orderStream = null;
+let orderStreamRetry = null;
+let orderRefreshTimer = null;
+
+function updatePendingBadge(count) {
+  const badge = $('pendingOrdersBadge');
+  if (!badge) return;
+  badge.textContent = count;
+  badge.classList.toggle('hidden', Number(count) <= 0);
+}
+
+async function refreshOrdersView() {
+  const modalOpen = !$('adminModal')?.classList.contains('hidden');
+  if (modalOpen) return;
+  try {
+    const data = await adminApi.dashboard();
+    if (data && data.kpis) updatePendingBadge(data.kpis.pending_orders);
+  } catch { /* ignore */ }
+  const area = $('contentArea');
+  if (!area) return;
+  if (state.currentView === 'dashboard') {
+    renderDashboard(area).catch(() => {});
+  } else if (state.currentView === 'orders') {
+    const search = $('orderSearch');
+    if (!search || search.value.trim() === '') {
+      renderOrders(area).catch(() => {});
+    }
+  }
+}
+
+function scheduleOrderRefresh(evt) {
+  if (evt && evt.action === 'created') toast('New order received!', 'success');
+  if (orderRefreshTimer) return;
+  orderRefreshTimer = setTimeout(() => {
+    orderRefreshTimer = null;
+    refreshOrdersView();
+  }, 700);
+}
+
+function startOrderStream() {
+  if (orderStream || typeof EventSource === 'undefined') return;
+  orderStream = new EventSource(`${API_BASE_URL}/api/events`);
+  orderStream.onmessage = (e) => {
+    try {
+      const payload = JSON.parse(e.data);
+      if (payload.type === 'db_change' && payload.entity === 'orders') scheduleOrderRefresh(payload);
+    } catch { /* ignore heartbeat and malformed data */ }
+  };
+  orderStream.onerror = () => {
+    try { orderStream?.close(); } catch { /* ignore */ }
+    orderStream = null;
+    clearTimeout(orderStreamRetry);
+    orderStreamRetry = setTimeout(startOrderStream, 4000);
+  };
+}
+
+function stopOrderStream() {
+  clearTimeout(orderStreamRetry);
+  clearTimeout(orderRefreshTimer);
+  orderRefreshTimer = null;
+  try { orderStream?.close(); } catch { /* ignore */ }
+  orderStream = null;
+}
+
 // ==================== AUTH & BOOT ====================
 
 function showLogin() {
+  stopOrderStream();
   $('loadingScreen')?.classList.add('hidden');
   $('loginScreen').classList.remove('hidden');
   $('adminApp').classList.add('hidden');
@@ -2490,6 +2559,7 @@ function showApp(user) {
   $('loginScreen').classList.add('hidden');
   $('adminApp').classList.remove('hidden');
   switchView(state.currentView);
+  startOrderStream();
 }
 
 function wireEvents() {
